@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>نظام الإنتاج والمخازن</title>
+<meta name="theme-color" content="#d7ecef">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<script>try { document.documentElement.dataset.theme = localStorage.getItem("pf-theme") || "light"; var lg = localStorage.getItem("pf-lang") || "ar"; document.documentElement.lang = lg; document.documentElement.dir = lg === "en" ? "ltr" : "rtl"; } catch (e) { document.documentElement.dataset.theme = "light"; }</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===================== الدخول ===================== -->
+<section id="login">
+  <form class="login-card" id="loginForm" autocomplete="on">
+    <img class="login-logo" src="logo.png" alt="">
+    <h1 id="lgTitle">نظام الإنتاج والمخازن</h1>
+    <p id="lgSub">مصنع المخصبات الزراعية</p>
+    <div id="lgModeNote" class="lg-note"></div>
+    <label id="lgUserL" for="lgUser">البريد الإلكتروني</label>
+    <input id="lgUser" autocomplete="username" required>
+    <label id="lgPassL" for="lgPass">كلمة المرور</label>
+    <input id="lgPass" type="password" autocomplete="current-password" required>
+    <button class="btn full" id="lgBtn" type="submit">دخول</button>
+    <button class="btn ghost full" id="lgFirst" type="button">أول دخول / إنشاء كلمة مرور</button>
+    <div class="msg" id="lgMsg"></div>
+    <div class="lg-foot"><button type="button" class="linkbtn" id="lgLang">English</button></div>
+  </form>
+</section>
+
+<!-- ===================== التطبيق ===================== -->
+<section id="app" class="hidden">
+  <div class="topbar">
+    <header>
+      <img class="logo" src="logo.png" alt="">
+      <div class="title"><span id="hTitle">نظام الإنتاج والمخازن</span><small id="hSub">مصنع المخصبات الزراعية</small></div>
+      <span class="who" id="who"></span>
+      <div class="gsearch">
+        <input type="search" id="gq" autocomplete="off">
+        <div class="gres hidden" id="gres"></div>
+      </div>
+      <span class="spacer"></span>
+      <span class="sync" id="sync">…</span>
+      <button id="bRefresh" title="تحديث">⟳</button>
+      <button id="bFx" title="الحركة">🌳</button>
+      <button id="bTheme" title="الوضع الليلي">🌙</button>
+      <button id="bLang">EN</button>
+      <button id="bOut">خروج</button>
+    </header>
+    <nav class="tabs" id="tabs"></nav>
+    <nav class="subtabs" id="subtabs"></nav>
+  </div>
+  <main id="main"></main>
+</section>
+
+<dialog id="dlg"><div class="head"><span id="dlgT"></span><button class="x" onclick="this.closest('dialog').close()">✕</button></div><div class="body" id="dlgB"></div></dialog>
+<dialog id="dlg2"><div class="head"><span id="dlg2T"></span><button class="x" onclick="this.closest('dialog').close()">✕</button></div><div class="body" id="dlg2B"></div></dialog>
+<div id="toast" class="toast hidden"></div>
+<div id="printArea"></div>
+
+<script src="config.js"></script>
+<script src="seed.js"></script>
+<script src="js/core.js"></script>
+<script src="js/prod.js"></script>
+<script src="js/stores.js"></script>
+<script src="js/admin.js"></script>
+</body>
+</html>
