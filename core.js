@@ -1,0 +1,625 @@
+"use strict";
+/* =====================================================================
+   نظام الإنتاج والمخازن — النواة: أدوات، تخزين، دخول، تنقل، مؤثرات
+   ===================================================================== */
+const CFG = window.PF_CONFIG || {};
+const CLOUD = !!(CFG.SUPABASE_URL && CFG.SUPABASE_KEY && window.supabase);
+const sb = CLOUD ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY) : null;
+const $ = id => document.getElementById(id);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+let LANG = (() => { try { return localStorage.getItem("pf-lang") || "ar"; } catch (e) { return "ar"; } })();
+const L = (ar, en) => (LANG === "en" && en != null ? en : ar);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = v => { const n = parseFloat(String(v ?? "").replace(/,/g, "")); return isFinite(n) ? n : 0; };
+const fmt = (n, d = 0) => (n == null || n === "" || !isFinite(n)) ? "" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: 0 });
+const fmt2 = n => fmt(n, 2);
+const round = (n, d = 3) => Math.round(num(n) * 10 ** d) / 10 ** d;
+const pad = (n, w) => String(n).padStart(w, "0");
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1, 2)}-${pad(d.getDate(), 2)}`; };
+const monthStart = () => today().slice(0, 8) + "01";
+const yearStart = () => today().slice(0, 5) + "01-01";
+const nowIso = () => new Date().toISOString();
+const dt = iso => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString(LANG === "en" ? "en-GB" : "ar-EG-u-nu-latn", { dateStyle: "short", timeStyle: "short" }); };
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const norm = s => String(s ?? "").toUpperCase().replace(/[\s\-_/().+]+/g, "");
+const debounce = (fn, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+async function sha256(s) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join(""); }
+
+function toast(msg, ms = 2600) { const t = $("toast"); t.textContent = msg; t.classList.remove("hidden"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add("hidden"), ms); }
+function openDlg(title, html, cls = "", which = "dlg") {
+  const d = $(which); d.className = cls; $(which + "T").textContent = title; $(which + "B").innerHTML = html;
+  if (!d.open) d.showModal(); $(which + "B").scrollTop = 0; return $(which + "B");
+}
+const closeDlg = (which = "dlg") => { const d = $(which); if (d.open) d.close(); };
+function ask(msg) { return Promise.resolve(window.confirm(msg)); }
+function askText(msg, def = "") { return Promise.resolve(window.prompt(msg, def)); }
+
+/* ---------- المجموعات ووحدات القياس ---------- */
+const GROUPS = ["Granular", "Liquid", "Soluble"];
+const GROUP_AR = { Granular: "محبب Granular", Liquid: "سائل Liquid", Soluble: "ذائب Soluble" };
+const grpName = g => LANG === "en" ? g : (GROUP_AR[g] || g || "—");
+const TYP = { raw: ["خام", "Raw"], pack: ["تعبئة", "Packing"], water: ["ماء (لا يصرف)", "Water (not issued)"] };
+const typName = t => L(...(TYP[t] || [t, t]));
+
+/* =====================================================================
+   التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
+   ===================================================================== */
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews"];
+const DB = { t: {}, users: [], ready: false };
+TABLES.forEach(t => DB.t[t] = new Map());
+const LKEY = "pf-db-v1";
+
+const Local = {
+  read() { try { return JSON.parse(localStorage.getItem(LKEY) || "null"); } catch (e) { return null; } },
+  write(o) { try { localStorage.setItem(LKEY, JSON.stringify(o)); } catch (e) { toast(L("تعذر الحفظ في المتصفح: المساحة ممتلئة", "Browser storage full")); } },
+  snapshot() {
+    const o = { tables: {}, users: DB.users, counters: (this.read() || {}).counters || {}, audit: (this.read() || {}).audit || [] };
+    TABLES.forEach(t => o.tables[t] = Object.fromEntries(DB.t[t]));
+    return o;
+  },
+  async load() {
+    let o = this.read();
+    if (!o) {
+      o = { tables: {}, users: [{ email: "admin", full_name: "المدير", role: "admin", perms: [], active: true, pass: await sha256("pf:523") }], counters: {}, audit: [] };
+      this.write(o);
+    }
+    TABLES.forEach(t => { DB.t[t] = new Map(Object.entries((o.tables || {})[t] || {})); });
+    DB.users = o.users || [];
+  }
+};
+
+const Store = {
+  list: t => [...DB.t[t].values()],
+  get: (t, id) => DB.t[t].get(String(id)),
+  async load() {
+    if (!CLOUD) { await Local.load(); DB.ready = true; return; }
+    TABLES.forEach(t => DB.t[t] = new Map());
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await sb.from("pf_records").select("tbl,id,data").neq("tbl", "audit").order("tbl").order("id").range(from, from + 999);
+      if (error) throw error;
+      data.forEach(r => { if (DB.t[r.tbl]) DB.t[r.tbl].set(r.id, r.data); });
+      if (data.length < 1000) break;
+    }
+    const { data: us, error: ue } = await sb.from("pf_users").select("*").order("created_at");
+    if (ue) throw ue;
+    DB.users = us || [];
+    DB.ready = true;
+  },
+  async putMany(t, rows) {
+    rows.forEach(r => { r.id = String(r.id); r._at = nowIso(); r._by = me ? me.email : ""; });
+    if (CLOUD) {
+      for (let i = 0; i < rows.length; i += 400) {
+        const { error } = await sb.from("pf_records").upsert(rows.slice(i, i + 400).map(r => ({ tbl: t, id: r.id, data: r })));
+        if (error) throw error;
+      }
+    }
+    rows.forEach(r => DB.t[t].set(r.id, r));
+    if (!CLOUD) Local.write(Local.snapshot());
+  },
+  async put(t, row) { await this.putMany(t, [row]); return row; },
+  async delMany(t, ids) {
+    ids = ids.map(String);
+    if (CLOUD && ids.length) {
+      for (let i = 0; i < ids.length; i += 200) {
+        const { error } = await sb.from("pf_records").delete().eq("tbl", t).in("id", ids.slice(i, i + 200));
+        if (error) throw error;
+      }
+    }
+    ids.forEach(id => DB.t[t].delete(id));
+    if (!CLOUD) Local.write(Local.snapshot());
+  },
+  async del(t, id) { return this.delMany(t, [id]); },
+  async next(name) {
+    if (CLOUD) { const { data, error } = await sb.rpc("pf_next", { p_name: name }); if (error) throw error; return Number(data); }
+    const o = Local.snapshot(); o.counters[name] = (o.counters[name] || 0) + 1; Local.write(o); return o.counters[name];
+  },
+  async log(action, tbl, key, text) {
+    const r = { id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7), at: nowIso(), by: me ? me.email : "", by_name: me ? me.full_name : "", action, tbl, key: String(key ?? ""), text: String(text ?? "").slice(0, 1500), dev: deviceName() };
+    try {
+      if (CLOUD) await sb.from("pf_records").insert({ tbl: "audit", id: r.id, data: r });
+      else { const o = Local.snapshot(); o.audit.unshift(r); o.audit = o.audit.slice(0, 5000); Local.write(o); }
+    } catch (e) { console.warn("audit", e); }
+  },
+  async audit(limit = 1000) {
+    if (!CLOUD) return (Local.read() || {}).audit || [];
+    const { data, error } = await sb.from("pf_records").select("data").eq("tbl", "audit").order("updated_at", { ascending: false }).limit(limit);
+    if (error) throw error; return data.map(r => r.data);
+  },
+  async saveUser(u) {
+    if (CLOUD) { const { error } = await sb.from("pf_users").upsert({ email: u.email, full_name: u.full_name, role: u.role, perms: u.perms, active: u.active, whatsapp: u.whatsapp || "" }); if (error) throw error; }
+    const i = DB.users.findIndex(x => x.email === u.email); if (i >= 0) DB.users[i] = { ...DB.users[i], ...u }; else DB.users.push(u);
+    if (!CLOUD) Local.write(Local.snapshot());
+  },
+  async delUser(email) {
+    if (CLOUD) { const { error } = await sb.from("pf_users").delete().eq("email", email); if (error) throw error; }
+    DB.users = DB.users.filter(x => x.email !== email);
+    if (!CLOUD) Local.write(Local.snapshot());
+  }
+};
+function deviceName() { try { let d = localStorage.getItem("pf-dev"); if (!d) { d = (navigator.userAgentData?.platform || navigator.platform || "PC") + "-" + Math.random().toString(36).slice(2, 6).toUpperCase(); localStorage.setItem("pf-dev", d); } return d; } catch (e) { return "?"; } }
+
+/* ---------- الإعدادات ---------- */
+const SET_DEFAULTS = {
+  company: "مصنع المخصبات الزراعية", company_en: "Agricultural Fertilizers Factory", app_title: "نظام الإنتاج والمخازن",
+  store_raw: "12", store_fg: "11", order_prefix: "PO", batch_pattern: "{RUN}-{YY}{SEQ}",
+  run_qty: 1000, unit_kg_code: "", unit_kg_name: "كيلو جرام", unit_l_code: "23", unit_l_name: "لتر",
+  stages: 1, stage_code: "1", stage_name: "خط إنتاج الأسمدة", stage_kind: "آخر مرحلة", op_code: "1", op_name: "الأسمدة",
+  branch_code: "1", branch_name: "الرياض", party_code: "1", party_name: "مخصبات زراعية", wo_code: "1", wo_name: "مميز1",
+  cost_group: "1", cost_group_name: "عناصر التكلفة", cost_el: "1", cost_el_name: "أخرى", load_unit: "1", load_unit_name: "ساعة",
+  wa_phone: "", require_approval: true, low_stock_alert: true
+};
+const S = () => ({ ...SET_DEFAULTS, ...(Store.get("settings", "main") || {}) });
+
+/* =====================================================================
+   الصلاحيات
+   ===================================================================== */
+let me = null;
+const PERM_TREE = () => [
+  [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
+  [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
+  [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")]]],
+  [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
+];
+const isAdmin = () => me && me.role === "admin";
+const can = p => isAdmin() || (me && (me.perms || []).includes(p));
+
+/* =====================================================================
+   الدخول
+   ===================================================================== */
+function paintLogin() {
+  const s = S();
+  $("lgTitle").textContent = L(s.app_title, "Production & Stores System");
+  $("lgSub").textContent = L(s.company, s.company_en);
+  $("lgUserL").textContent = CLOUD ? L("البريد الإلكتروني", "Email") : L("اسم المستخدم", "Username");
+  $("lgPassL").textContent = L("كلمة المرور", "Password");
+  $("lgBtn").textContent = L("دخول", "Sign in");
+  $("lgFirst").textContent = L("أول دخول / إنشاء كلمة مرور", "First sign-in / set password");
+  $("lgFirst").classList.toggle("hidden", !CLOUD);
+  $("lgLang").textContent = LANG === "en" ? "العربية" : "English";
+  $("lgModeNote").innerHTML = CLOUD ? "" : L("⚠ وضع تجريبي: البيانات تحفظ في هذا المتصفح فقط. للعمل المشترك بين الأجهزة اربط قاعدة البيانات (راجع ملف README).<br>الدخول الأول: المستخدم <b>admin</b> وكلمة مرور مدير ملف الإكسيل.", "⚠ Demo mode: data is kept in this browser only. Connect the database for multi-device use (see README).<br>First sign-in: user <b>admin</b> with the Excel admin password.");
+  if (!CLOUD && !$("lgUser").value) $("lgUser").value = "admin";
+}
+async function doLogin(ev) {
+  ev.preventDefault();
+  const u = $("lgUser").value.trim().toLowerCase(), p = $("lgPass").value;
+  $("lgMsg").textContent = ""; $("lgMsg").style.color = "";
+  $("lgBtn").disabled = true;
+  try {
+    if (CLOUD) {
+      const { error } = await sb.auth.signInWithPassword({ email: u, password: p });
+      if (error) throw new Error(/invalid/i.test(error.message) ? L("البريد أو كلمة المرور غير صحيحة", "Wrong email or password") : error.message);
+      await afterAuth();
+    } else {
+      await Local.load();
+      const usr = DB.users.find(x => x.email.toLowerCase() === u.toLowerCase());
+      if (!usr || !usr.active || usr.pass !== await sha256("pf:" + p)) throw new Error(L("اسم المستخدم أو كلمة المرور غير صحيحة", "Wrong username or password"));
+      try { sessionStorage.setItem("pf-user", usr.email); } catch (e) {}
+      await afterAuth(usr.email);
+    }
+  } catch (e) { $("lgMsg").textContent = dbErr(e); }
+  finally { $("lgBtn").disabled = false; }
+}
+async function firstLogin() {
+  try { await firstLogin0(); } catch (e) { $("lgMsg").style.color = ""; $("lgMsg").textContent = dbErr(e); }
+}
+function dbErr(e) {
+  const m = (e && (e.message || e.msg)) || String(e);
+  if (/pf_|relation|does not exist|schema cache|function/i.test(m)) return L("قاعدة البيانات غير مجهزة: شغّل ملف SETUP_ALL.sql في Supabase", "Database not set up: run SETUP_ALL.sql in Supabase") + " (" + m + ")";
+  if (/confirm/i.test(m)) return L("البريد غير مؤكد: أوقف Confirm email في Supabase أو افتح رسالة التأكيد", "Email not confirmed");
+  return m;
+}
+async function firstLogin0() {
+  const u = $("lgUser").value.trim().toLowerCase(), p = $("lgPass").value;
+  if (!u || p.length < 6) { $("lgMsg").textContent = L("اكتب بريدك وكلمة مرور جديدة (6 أحرف على الأقل)", "Enter your email and a new password (6+ chars)"); return; }
+  const { data: ok, error: rpcErr } = await sb.rpc("pf_email_allowed", { p_email: u });
+  if (rpcErr) throw rpcErr;
+  if (!ok) { $("lgMsg").textContent = L("هذا البريد غير مضاف في مستخدمي النظام. اطلب من المدير إضافته.", "This email is not registered. Ask the admin to add it."); return; }
+  const { data, error } = await sb.auth.signUp({ email: u, password: p });
+  if (error) { $("lgMsg").textContent = /registered/i.test(error.message) ? L("الحساب موجود بالفعل، استخدم زر دخول", "Account exists, use Sign in") : error.message; return; }
+  if (data.session) await afterAuth();
+  else { $("lgMsg").style.color = "var(--green)"; $("lgMsg").textContent = L("تم إنشاء الحساب. افتح رسالة التأكيد في بريدك ثم ادخل.", "Account created. Confirm from your email, then sign in."); }
+}
+async function afterAuth(localEmail) {
+  $("lgMsg").innerHTML = `<span class="spin"></span>${L("جارِ تحميل البيانات…", "Loading…")}`;
+  let email = localEmail;
+  if (CLOUD) { const { data } = await sb.auth.getSession(); if (!data.session) return; email = data.session.user.email; }
+  await Store.load();
+  const u = DB.users.find(x => x.email.toLowerCase() === String(email).toLowerCase());
+  if (!u || !u.active) {
+    if (CLOUD) await sb.auth.signOut();
+    $("lgMsg").textContent = L("هذا الحساب غير مفعل في النظام", "This account is not active"); return;
+  }
+  me = { email: u.email, full_name: u.full_name || u.email, role: u.role, perms: u.perms || [], whatsapp: u.whatsapp || "" };
+  $("lgMsg").textContent = "";
+  $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  if (CLOUD) startRealtime();
+  else window.addEventListener("storage", e => { if (e.key === LKEY) { Local.load().then(() => liveRefresh()); } });
+  Store.log("login", "", "", L("تسجيل دخول", "Sign in"));
+  paintShell();
+  if (!Store.list("products").length && isAdmin()) setTimeout(offerSeed, 300);
+  route();
+}
+async function logout() {
+  if (CLOUD) await sb.auth.signOut();
+  try { sessionStorage.removeItem("pf-user"); } catch (e) {}
+  location.hash = ""; location.reload();
+}
+
+/* ---------- البيانات الأولية ---------- */
+async function offerSeed() {
+  const sd = window.PF_SEED; if (!sd) return;
+  if (!await ask(L(`قاعدة البيانات فارغة.\nتحميل البيانات المعتمدة الآن؟\n${sd.products.length} منتج • ${sd.formulas.length} فورمة • ${sd.materials.length} خامة ومادة تعبئة • ${sd.addcodes.length} كود إضافي`, `Database is empty. Load the approved data now?`))) return;
+  await loadSeed();
+}
+async function loadSeed() {
+  const sd = window.PF_SEED;
+  toast(L("جارِ تحميل البيانات…", "Loading data…"), 6000);
+  const S0 = S();
+  const prods = sd.products.map(p => ({ id: p.code, ...p }));
+  const forms = sd.formulas.map(f => ({ ...f, run_qty: S0.run_qty, stages: S0.stages, is_default: f.fno === 1 }));
+  await Store.putMany("products", prods);
+  await Store.putMany("formulas", forms);
+  await Store.putMany("materials", sd.materials.map(m => ({ id: m.code, ...m })));
+  await Store.putMany("addcodes", sd.addcodes);
+  await Store.putMany("reviews", sd.reviews);
+  if (!Store.get("settings", "main")) await Store.put("settings", { id: "main", ...SET_DEFAULTS });
+  await Store.log("seed", "", "", L("تحميل البيانات الأولية", "Initial data loaded"));
+  toast(L("✓ تم تحميل البيانات", "✓ Data loaded")); route();
+}
+
+/* ---------- التحديث اللحظي ---------- */
+let rtChan = null, liveTimer = null;
+function startRealtime() {
+  if (rtChan) return;
+  rtChan = sb.channel("pf-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "pf_records" }, p => {
+      const r = p.new && p.new.tbl ? p.new : p.old;
+      if (!r || !DB.t[r.tbl]) return;
+      if (p.eventType === "DELETE") DB.t[r.tbl].delete(p.old.id);
+      else DB.t[r.tbl].set(p.new.id, p.new.data);
+      liveRefresh();
+    })
+    .on("postgres_changes", { event: "*", schema: "public", table: "pf_users" }, async () => { const { data } = await sb.from("pf_users").select("*"); if (data) DB.users = data; liveRefresh(); })
+    .subscribe(st => setSync(st === "SUBSCRIBED"));
+}
+function liveRefresh() {
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => {
+    paintBadges();
+    if (VIEW_LIVE && !$("dlg").open && !$("dlg2").open && document.activeElement?.tagName !== "INPUT") route(true);
+    else { const s = $("sync"); s.dataset.stale = "1"; s.textContent = L("● تحديثات جديدة — اضغط ⟳", "● New updates — press ⟳"); s.classList.add("warn"); }
+  }, 400);
+}
+function setSync(ok) {
+  const s = $("sync"); s.dataset.stale = "";
+  if (!CLOUD) { s.textContent = L("وضع تجريبي (محلي)", "Demo (local)"); s.classList.add("warn"); return; }
+  s.textContent = ok ? L("متصل • تحديث لحظي", "Live") : L("جارِ الاتصال…", "Connecting…"); s.classList.toggle("warn", !ok);
+}
+
+/* =====================================================================
+   التنقل والشاشات
+   ===================================================================== */
+let VIEW_LIVE = true;
+const VIEWS = () => [
+  { id: "home", ic: "🌿", t: L("لوحة المتابعة", "Dashboard"), p: "v.home" },
+  { id: "prod", ic: "🏭", t: L("الإنتاج", "Production"), p: "v.prod", subs: [["orders", L("أوامر الإنتاج ومراحل التنفيذ", "Orders & stages")], ["new", L("➕ أمر إنتاج جديد", "➕ New order")], ["plan", L("حاسبة الاحتياج", "Requirement calculator")], ["runs", L("التشغيلات النمطية (المتكامل)", "Standard runs (ERP)")], ["rep", L("تقارير الإنتاج", "Production reports")]] },
+  { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
+  { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
+  { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
+  { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
+  { id: "reports", ic: "📊", t: L("مركز التقارير", "Reports"), p: "v.reports" },
+  { id: "admin", ic: "🛡️", t: L("الإدارة", "Admin"), p: "_admin", subs: [["approvals", L("طلبات الاعتماد", "Approvals")], ["users", L("المستخدمون والصلاحيات", "Users & permissions")], ["settings", L("الإعدادات", "Settings")], ["log", L("سجل التعديلات", "Change log")]] }
+];
+const canView = v => v.p === "_admin" ? (isAdmin() || can("v.log")) : can(v.p);
+const VIEW_FN = {};
+function cur() { const [v, s] = (location.hash.slice(1) || "").split("/"); return { v, s }; }
+function go(v, s) { const h = "#" + v + (s ? "/" + s : ""); if (location.hash === h) route(); else location.hash = h; }
+function paintShell() {
+  const s = S();
+  document.title = L(s.app_title, "Production & Stores");
+  $("hTitle").textContent = L(s.app_title, "Production & Stores System");
+  $("hSub").textContent = L(s.company, s.company_en);
+  $("who").textContent = "• " + me.full_name + (isAdmin() ? L(" (مدير)", " (admin)") : "");
+  $("gq").placeholder = L("🔍 بحث بالاسم أو الكود أو الكود الإضافي أو رقم الأمر…", "🔍 Search name, code, extra code, order no…");
+  $("bLang").textContent = LANG === "en" ? "ع" : "EN";
+  $("bOut").textContent = L("خروج", "Sign out");
+  $("bRefresh").title = L("تحديث البيانات", "Reload data"); $("bFx").title = L("إيقاف/تشغيل الحركة", "Toggle animation"); $("bTheme").title = L("الوضع الليلي", "Dark mode");
+  setSync(true);
+}
+function paintBadges() {
+  const pend = Store.list("requests").filter(r => r.status === "pending").length;
+  const b = $$('nav.tabs button[data-v="admin"] .badge')[0]; if (b) b.textContent = pend || "";
+  const open = Store.list("orders").filter(o => !["posted", "cancelled"].includes(o.status)).length;
+  const b2 = $$('nav.tabs button[data-v="prod"] .badge')[0]; if (b2) b2.textContent = open || "";
+}
+function route(keepScroll) {
+  if (!me) return;
+  const views = VIEWS().filter(canView);
+  let { v, s } = cur();
+  let V = views.find(x => x.id === v) || views[0];
+  if (!V) { $("main").innerHTML = `<div class="card empty">${L("لا توجد شاشات مسموحة لهذا المستخدم", "No screens allowed")}</div>`; return; }
+  if (V.subs && !V.subs.find(x => x[0] === s)) s = V.subs[0][0];
+  if (V.id === "admin" && !isAdmin()) s = "log";
+  $("tabs").innerHTML = views.map(x => `<button data-v="${x.id}" class="${x.id === V.id ? "on" : ""}"><span class="tab-ic">${x.ic}</span> ${esc(x.t)}<span class="badge"></span></button>`).join("");
+  $$("#tabs button").forEach(b => b.onclick = () => go(b.dataset.v));
+  const subs = (V.subs || []).filter(x => V.id !== "admin" || isAdmin() || x[0] === "log");
+  $("subtabs").innerHTML = subs.map(x => `<button data-s="${x[0]}" class="${x[0] === s ? "on" : ""}">${esc(x[1])}${x[0] === "approvals" ? '<span class="badge" id="apBadge"></span>' : ""}</button>`).join("");
+  $$("#subtabs button").forEach(b => b.onclick = () => go(V.id, b.dataset.s));
+  paintBadges();
+  const ab = $("apBadge"); if (ab) ab.textContent = Store.list("requests").filter(r => r.status === "pending").length || "";
+  const y = window.scrollY;
+  const m = $("main"); m.className = keepScroll ? "" : "view-in";
+  VIEW_LIVE = true;
+  const fn = VIEW_FN[V.id + "/" + s] || VIEW_FN[V.id];
+  try { m.innerHTML = ""; fn ? fn(m, s) : (m.innerHTML = `<div class="card empty">…</div>`); }
+  catch (e) { console.error(e); m.innerHTML = `<div class="card sum bad">${esc(e.message)}</div>`; }
+  if (keepScroll) window.scrollTo(0, y);
+  const st = $("sync"); if (st.dataset.stale) setSync(true);
+}
+window.addEventListener("hashchange", () => route());
+
+/* =====================================================================
+   الجداول والتصدير
+   ===================================================================== */
+// cols: [{k, t, n(رقم), d(كسور), f(دالة عرض html), x(قيمة التصدير), c(توسيط), w}]
+function tableHtml(cols, rows, o = {}) {
+  if (!rows.length) return `<div class="empty">${o.empty || L("لا توجد بيانات", "No data")}</div>`;
+  const th = cols.map(c => `<th class="${c.n ? "n" : c.c ? "c" : ""}">${esc(c.t)}</th>`).join("");
+  const tr = rows.map((r, i) => `<tr class="${o.rowCls ? o.rowCls(r) : ""} ${o.click ? "click" : ""}" data-i="${i}">` + cols.map(c => {
+    const v = r[c.k];
+    const h = c.f ? c.f(r, v) : c.n ? fmt(v, c.d ?? 2) : esc(v);
+    return `<td class="${c.n ? "n" : c.c ? "c" : ""}">${h ?? ""}</td>`;
+  }).join("") + "</tr>").join("");
+  let tf = "";
+  if (o.total) tf = `<tr class="t">` + cols.map((c, i) => `<td class="${c.n ? "n" : ""}">${i === 0 ? L("الإجمالي", "Total") : c.sum ? fmt(rows.reduce((a, r) => a + num(r[c.k]), 0), c.d ?? 2) : ""}</td>`).join("") + "</tr>";
+  return `<div class="tw ${o.short ? "short" : ""}"><table><thead><tr>${th}</tr></thead><tbody>${tr}${tf}</tbody></table></div>`;
+}
+function mountTable(el, cols, rows, o = {}) {
+  el.innerHTML = tableHtml(cols, rows, o);
+  if (o.click) $$("tbody tr[data-i]", el).forEach(tr => tr.onclick = e => { if (e.target.closest("button,input,select,a")) return; o.click(rows[+tr.dataset.i], e); });
+}
+function exportXlsx(name, cols, rows, title) {
+  if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
+  const head = cols.map(c => c.t);
+  const data = rows.map(r => cols.map(c => { const v = c.x ? c.x(r) : r[c.k]; return c.n ? round(v, c.d ?? 3) : (v ?? ""); }));
+  const aoa = title ? [[title], [`${L(S().company, S().company_en)} • ${today()}`], [], head, ...data] : [head, ...data];
+  if (cols.some(c => c.sum)) aoa.push(cols.map((c, i) => i === 0 ? L("الإجمالي", "Total") : c.sum ? round(rows.reduce((a, r) => a + num(r[c.k]), 0), 3) : ""));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws["!cols"] = cols.map(c => ({ wch: Math.max(10, Math.min(48, String(c.t).length + 4, c.w || 14)) }));
+  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: LANG !== "en" }] };
+  XLSX.utils.book_append_sheet(wb, ws, "Data");
+  XLSX.writeFile(wb, `${name}_${today()}.xlsx`);
+  Store.log("export", "", name, "Excel");
+}
+// مستند للطباعة / PDF
+function docHtml(title, body, meta = {}) {
+  const s = S();
+  return `<div class="doc" dir="${LANG === "en" ? "ltr" : "rtl"}"><div class="dh"><img src="logo.png"><div><div class="t1">${esc(L(s.company, s.company_en))}</div><div class="t2">${esc(title)}</div></div>
+    <div class="no">${meta.no ? `<b>${esc(meta.no)}</b>` : ""}${esc(meta.sub || today())}</div></div>${body}
+    <div class="foot"><span>${esc(L(s.app_title, "Production & Stores System"))}</span><span>${L("طبع بواسطة", "Printed by")}: ${esc(me.full_name)} • ${dt(nowIso())}</span></div></div>`;
+}
+function printDoc(html) {
+  if (!can("x.export")) return toast(L("لا تملك صلاحية الطباعة", "No print permission"));
+  $("printArea").innerHTML = html; setTimeout(() => { window.print(); }, 250);
+}
+// تحويل المستند إلى صورة بمحرك المتصفح نفسه (يحافظ على شكل الحروف العربية والمسافات) ثم إلى PDF
+const blobToData = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
+async function fontCss() {
+  if (fontCss.c != null) return fontCss.c;
+  try {
+    let css = await (await fetch("https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap")).text();
+    for (const u of [...new Set(css.match(/url\([^)]+\)/g) || [])]) { const url = u.slice(4, -1).replace(/['"]/g, ""); css = css.split(url).join(await blobToData(await (await fetch(url)).blob())); }
+    fontCss.c = css;
+  } catch (e) { fontCss.c = ""; }
+  return fontCss.c;
+}
+function docCss() {
+  let s = ".pfw{--line:#cfdcdc;--navy:#1C5596;--navy-dark:#10355f;--muted:#56707f;--bg:#f3f7f7;--card:#fff;--text:#111;font-family:Tajawal,'Segoe UI',Tahoma,Arial,sans-serif;color:#111;background:#fff} .pfw table{width:100%;border-collapse:collapse} .pfw th{text-align:start} .pfw code{font-family:Consolas,monospace}\n";
+  for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } for (const r of rules) if (r.selectorText && /\.(doc|erp)\b/.test(r.selectorText) && !r.selectorText.startsWith(":root")) s += r.cssText + "\n"; }
+  return s;
+}
+async function logoData() { if (!logoData.c) { try { logoData.c = await blobToData(await (await fetch("logo.png")).blob()); } catch (e) { logoData.c = "logo.png"; } } return logoData.c; }
+async function docCanvas(html, landscape) {
+  const W = landscape ? 1100 : 760, sc = 2;
+  html = html.split('src="logo.png"').join(`src="${await logoData()}"`);
+  const host = document.createElement("div"); host.className = "pfw"; host.style.cssText = `position:absolute;left:0;top:0;width:${W}px;z-index:-9;visibility:hidden;`;
+  host.innerHTML = html; document.body.appendChild(host);
+  const el = host.firstElementChild; el.style.width = W + "px"; el.style.boxSizing = "border-box";
+  await document.fonts.ready; const H = Math.ceil(el.getBoundingClientRect().height) + 8;
+  const xhtml = new XMLSerializer().serializeToString(el); host.remove();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="pfw" style="width:${W}px"><style>${docCss()}${await fontCss()}</style>${xhtml}</div></foreignObject></svg>`;
+  const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  await img.decode(); await new Promise(r => setTimeout(r, 60));
+  const cv = document.createElement("canvas"); cv.width = W * sc; cv.height = H * sc;
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.scale(sc, sc); cx.drawImage(img, 0, 0);
+  cv.toDataURL("image/png").slice(0, 10); // يتأكد أن الصورة قابلة للتصدير
+  return cv;
+}
+async function pdfBlob(html, landscape) {
+  const opt = { margin: [8, 8, 10, 8], image: { type: "jpeg", quality: 0.95 }, jsPDF: { unit: "mm", format: "a4", orientation: landscape ? "landscape" : "portrait" } };
+  try { const cv = await docCanvas(html, landscape); return await html2pdf().set(opt).from(cv, "canvas").outputPdf("blob"); }
+  catch (e) { console.warn("FO render failed, fallback", e); }
+  const host = document.createElement("div"); host.style.cssText = "position:fixed;left:-12000px;top:0;background:#fff;";
+  host.innerHTML = html; document.body.appendChild(host);
+  try { await document.fonts.ready; return await html2pdf().set({ ...opt, html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" }, pagebreak: { mode: ["css", "legacy"] } }).from(host.firstElementChild).outputPdf("blob"); }
+  finally { host.remove(); }
+}
+function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
+async function savePdf(html, name, landscape) {
+  if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
+  toast(L("جارِ تجهيز PDF…", "Preparing PDF…"));
+  download(await pdfBlob(html, landscape), name + ".pdf"); Store.log("export", "", name, "PDF");
+}
+async function sendWhatsApp(html, name, text, phone, landscape) {
+  if (!can("x.whatsapp")) return toast(L("لا تملك صلاحية الإرسال واتساب", "No WhatsApp permission"));
+  toast(L("جارِ تجهيز الملف للإرسال…", "Preparing file…"));
+  const blob = await pdfBlob(html, landscape);
+  const file = new File([blob], name + ".pdf", { type: "application/pdf" });
+  Store.log("whatsapp", "", name, text.slice(0, 200));
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], text, title: name }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  download(blob, name + ".pdf");
+  const ph = String(phone || S().wa_phone || "").replace(/\D/g, "");
+  window.open(`https://wa.me/${ph}?text=${encodeURIComponent(text + "\n\n" + L("(الملف PDF تم تنزيله — أرفقه في المحادثة)", "(PDF downloaded — attach it in the chat)"))}`, "_blank");
+}
+// شريط أزرار التصدير الموحد
+function exportBar(id) {
+  return `<span class="act">${can("x.export") ? `<button class="btn sm ghost" data-ex="xlsx" data-id="${id}">📗 Excel</button><button class="btn sm ghost" data-ex="pdf" data-id="${id}">📕 PDF</button><button class="btn sm ghost" data-ex="print" data-id="${id}">🖨️</button>` : ""}${can("x.whatsapp") ? `<button class="btn sm wa" data-ex="wa" data-id="${id}">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}</span>`;
+}
+function wireExport(root, id, getter) {
+  $$(`[data-ex][data-id="${id}"]`, root).forEach(b => b.onclick = async () => {
+    const g = getter(); const html = docHtml(g.title, `${g.sub ? `<div style="font-size:12px;margin-bottom:6px;color:#56707f">${esc(g.sub)}</div>` : ""}<table><thead><tr>${g.cols.map(c => `<th>${esc(c.t)}</th>`).join("")}</tr></thead><tbody>${g.rows.map(r => `<tr>${g.cols.map(c => `<td style="${c.n ? "text-align:end;direction:ltr" : ""}">${c.n ? fmt(r[c.k], c.d ?? 2) : esc(c.x ? c.x(r) : r[c.k])}</td>`).join("")}</tr>`).join("")}${g.cols.some(c => c.sum) ? `<tr>${g.cols.map((c, i) => `<td style="font-weight:800;${c.n ? "text-align:end;direction:ltr" : ""}">${i === 0 ? L("الإجمالي", "Total") : c.sum ? fmt(g.rows.reduce((a, r) => a + num(r[c.k]), 0), c.d ?? 2) : ""}</td>`).join("")}</tr>` : ""}</tbody></table>`);
+    const ls = g.cols.length > 7;
+    if (b.dataset.ex === "xlsx") exportXlsx(g.file, g.cols, g.rows, g.title);
+    else if (b.dataset.ex === "pdf") savePdf(html, g.file, ls);
+    else if (b.dataset.ex === "print") printDoc(html);
+    else sendWhatsApp(html, g.file, g.title + (g.sub ? "\n" + g.sub : ""), "", ls);
+  });
+}
+
+/* =====================================================================
+   حسابات مشتركة
+   ===================================================================== */
+const prodName = code => (Store.get("products", code) || {}).name || code;
+const matOf = code => Store.get("materials", code) || (Store.get("products", code) ? { code, name: prodName(code), unit: "K.G", typ: "raw", store: 12, issue: true } : null);
+const formulasOf = code => Store.list("formulas").filter(f => f.product === code).sort((a, b) => a.fno - b.fno);
+const productsSorted = () => Store.list("products").sort((a, b) => GROUPS.indexOf(a.grp) - GROUPS.indexOf(b.grp) || String(a.code).localeCompare(String(b.code)));
+function balances(store) {
+  const m = new Map();
+  Store.list("moves").forEach(x => {
+    if (store && String(x.store) !== String(store)) return;
+    const k = x.item; const r = m.get(k) || { item: k, in: 0, out: 0, bal: 0 };
+    if (x.qty >= 0) r.in += x.qty; else r.out -= x.qty; r.bal += x.qty; m.set(k, r);
+  });
+  return m;
+}
+function litersOf(p, kg) { if (!p || p.unit !== "LITER") return 0; if (p.liters) return kg * p.liters / 1000; if (p.sg) return kg / p.sg; return 0; }
+function packsOf(p, kg) { return p && p.pack_kg ? kg / p.pack_kg : 0; }
+function calcLines(f, qty) {
+  return (f.lines || []).map((l, i) => {
+    const m = matOf(l.item) || {};
+    const req = round(num(l.qty) * qty / 1000, 3);
+    return { n: i + 1, item: l.item, desc: l.desc || m.name || "", typ: l.typ || m.typ || "raw", unit: l.unit || m.unit || "", per: num(l.qty), req, actual: req, store: m.store || 12, issue: l.typ !== "water" && m.issue !== false };
+  });
+}
+function searchMatch(q, ...fields) { if (!q) return true; const n = norm(q); return fields.some(f => norm(f).includes(n)) || fields.some(f => String(f ?? "").toLowerCase().includes(q.toLowerCase())); }
+function addCodeOf(code) { const p = Store.get("products", code); if (p && p.add_code) return p.add_code; const a = Store.list("addcodes").find(x => x.item === code); return a ? a.add_code : ""; }
+
+/* ---------- حفظ البيانات الأساسية (مباشر أو بطلب اعتماد) ---------- */
+async function saveMaster(tbl, row, before, summary, op = "put") {
+  if (!can("m.edit") && !can("m.direct")) { toast(L("لا تملك صلاحية التعديل", "No edit permission")); return false; }
+  const direct = isAdmin() || can("m.direct") || !S().require_approval;
+  if (direct) {
+    if (op === "del") await Store.del(tbl, row.id); else { if (before && before.id !== row.id) await Store.del(tbl, before.id); await Store.put(tbl, row); }
+    await Store.log(op === "del" ? "delete" : before ? "update" : "create", tbl, row.id, summary);
+    toast(L("✓ تم الحفظ", "✓ Saved")); return true;
+  }
+  const rq = { id: uid(), at: nowIso(), by: me.email, by_name: me.full_name, tbl, key: row.id, op, data: row, before: before || null, summary, status: "pending" };
+  await Store.put("requests", rq);
+  await Store.log("request", tbl, row.id, summary);
+  toast(L("📨 أُرسل التعديل للمدير للاعتماد", "📨 Sent to admin for approval"), 3500); return "pending";
+}
+async function applyRequest(rq, approve, reason = "") {
+  if (approve) {
+    if (rq.op === "del") await Store.del(rq.tbl, rq.key);
+    else { if (rq.before && rq.before.id !== rq.data.id) await Store.del(rq.tbl, rq.before.id); await Store.put(rq.tbl, rq.data); }
+    if (rq.tbl === "products" && rq.extra && rq.extra.formulas) await Store.putMany("formulas", rq.extra.formulas);
+  }
+  rq.status = approve ? "approved" : "rejected"; rq.decided_by = me.full_name; rq.decided_at = nowIso(); rq.reason = reason;
+  await Store.put("requests", rq);
+  await Store.log(approve ? "approve" : "reject", rq.tbl, rq.key, (approve ? "✓ " : "✗ ") + rq.summary + (reason ? " — " + reason : ""));
+}
+
+/* =====================================================================
+   🌳 المؤثرات المتحركة: أشجار وخضرة
+   ===================================================================== */
+const SVG_TREE = (c1, c2, trunk = "#8a5a3b") => `<svg viewBox="0 0 60 90"><rect x="27" y="52" width="6" height="36" rx="2" fill="${trunk}"/><circle cx="30" cy="34" r="20" fill="${c1}"/><circle cx="18" cy="44" r="13" fill="${c2}"/><circle cx="42" cy="44" r="13" fill="${c2}"/><circle cx="30" cy="22" r="13" fill="${c2}" opacity=".9"/><circle cx="24" cy="28" r="4" fill="#fff" opacity=".18"/></svg>`;
+const SVG_PINE = (c1, c2) => `<svg viewBox="0 0 50 90"><rect x="22" y="66" width="6" height="22" rx="2" fill="#7a4e33"/><path d="M25 4 L45 40 H33 L47 62 H3 L17 40 H5 Z" fill="${c1}"/><path d="M25 4 L45 40 H33 L47 62 H25 Z" fill="${c2}" opacity=".7"/></svg>`;
+const SVG_LEAF = c => `<svg viewBox="0 0 20 20"><path d="M3 17 C3 7 9 2 18 2 C18 11 13 17 3 17 Z" fill="${c}"/><path d="M3 17 L14 6" stroke="rgba(255,255,255,.6)" stroke-width="1"/></svg>`;
+const SVG_BIRD = `<svg viewBox="0 0 30 14"><path d="M1 7 Q8 0 15 7 Q22 0 29 7" stroke="#2c4b63" stroke-width="2" fill="none" stroke-linecap="round"/></svg>`;
+const SVG_SPROUT = `<svg viewBox="0 0 22 26"><path d="M11 26 V12" stroke="#2f8a5c" stroke-width="2"/><path d="M11 14 C4 14 2 8 2 5 C7 5 11 8 11 14 Z" fill="#4fb57c"/><path d="M11 12 C18 12 20 6 20 3 C15 3 11 6 11 12 Z" fill="#7cc98f"/></svg>`;
+function hills() {
+  return `<svg viewBox="0 0 1440 170" preserveAspectRatio="none"><path d="M0 110 Q180 40 380 95 T780 85 T1150 70 T1440 95 V170 H0 Z" fill="#a9dcb6" opacity=".75"/><path d="M0 135 Q240 80 520 125 T1000 115 T1440 120 V170 H0 Z" fill="#7cc98f" opacity=".85"/><path d="M0 155 Q300 125 640 150 T1440 145 V170 H0 Z" fill="#4fae78"/></svg>`;
+}
+function leafFx(host) {
+  if (!host || host.querySelector(":scope > .leaf-fx")) return;
+  const d = document.createElement("div"); d.className = "leaf-fx"; d.setAttribute("aria-hidden", "true");
+  const leafC = ["#4fb57c", "#7cc98f", "#2f9a63", "#a6d96a", "#F2B33D", "#12C2C2"];
+  let h = `<div class="sun"></div><div class="hills">${hills()}</div>`;
+  const trees = [[4, 70, 105, 0], [12, 48, 72, 1], [22, 40, 64, 0], [74, 56, 84, 1], [84, 74, 112, 0], [93, 44, 66, 1], [48, 34, 52, 0]];
+  trees.forEach(([x, w, hgt, pine], i) => h += `<div class="tree" style="left:${x}%;width:${w}px;height:${hgt}px;animation-duration:${5 + i * .7}s;animation-delay:-${i * 1.3}s">${pine ? SVG_PINE("#2f8a5c", "#4fae78") : SVG_TREE("#3aa56b", "#6cc28a")}</div>`);
+  for (let i = 0; i < 12; i++) h += `<span class="leaf" style="left:${(i * 8.3 + Math.random() * 6).toFixed(1)}%;width:${12 + Math.round(Math.random() * 10)}px;height:${12 + Math.round(Math.random() * 10)}px;animation-duration:${14 + Math.random() * 14}s;animation-delay:-${(Math.random() * 24).toFixed(1)}s">${SVG_LEAF(leafC[i % leafC.length])}</span>`;
+  h += `<div class="bird" style="top:12%;animation-duration:38s;animation-delay:-6s">${SVG_BIRD}</div><div class="bird" style="top:16%;width:22px;animation-duration:44s;animation-delay:-9s">${SVG_BIRD}</div><div class="bird" style="top:9%;width:18px;animation-duration:52s;animation-delay:-30s">${SVG_BIRD}</div>`;
+  d.innerHTML = h; host.prepend(d);
+}
+function headFx() {
+  const hd = document.querySelector("#app header"); if (!hd || hd.querySelector(".head-fx")) return;
+  const d = document.createElement("div"); d.className = "head-fx"; d.setAttribute("aria-hidden", "true");
+  let h = "";
+  ["#4fb57c", "#F2B33D", "#7cc98f", "#12C2C2"].forEach((c, i) => h += `<div class="hl" style="top:${6 + i * 11}px;animation-duration:${24 + i * 7}s;animation-delay:-${i * 6}s">${SVG_LEAF(c)}</div>`);
+  [6, 21, 37, 58, 79, 93].forEach((x, i) => h += `<div class="sprout" style="left:${x}%;animation-delay:-${i * 1.2}s">${SVG_SPROUT}</div>`);
+  d.innerHTML = h; hd.prepend(d);
+}
+
+/* =====================================================================
+   البحث العام
+   ===================================================================== */
+function globalSearch() {
+  const q = $("gq").value.trim(), box = $("gres");
+  if (q.length < 2) { box.classList.add("hidden"); return; }
+  const P = Store.list("products").filter(p => searchMatch(q, p.code, p.name, p.add_code)).slice(0, 8);
+  const F = Store.list("formulas").filter(f => searchMatch(q, f.run_code, f.cost_code)).slice(0, 5);
+  const M = Store.list("materials").filter(m => searchMatch(q, m.code, m.name, m.add_code)).slice(0, 8);
+  const O = Store.list("orders").filter(o => searchMatch(q, o.no, o.batch, o.erp_no, o.product)).slice(0, 6);
+  const A = Store.list("addcodes").filter(a => searchMatch(q, a.add_code, a.item, a.name)).slice(0, 6);
+  let h = "";
+  if (P.length) h += `<div class="gh">📦 ${L("المنتجات", "Products")}</div>` + P.map(p => `<button data-k="p" data-id="${esc(p.code)}"><code>${esc(p.code)}</code> ${esc(p.name)} <span class="tag ${p.grp}">${esc(p.add_code || "")}</span></button>`).join("");
+  if (F.length) h += `<div class="gh">🧾 ${L("التشغيلات", "Runs")}</div>` + F.map(f => `<button data-k="p" data-id="${esc(f.product)}"><code>${esc(f.run_code)}</code> ${esc(prodName(f.product))} • ${L("فورمة", "F")} ${f.fno}</button>`).join("");
+  if (M.length) h += `<div class="gh">🧪 ${L("الخامات", "Materials")}</div>` + M.map(m => `<button data-k="m" data-id="${esc(m.code)}"><code>${esc(m.code)}</code> ${esc(m.name)}</button>`).join("");
+  if (O.length) h += `<div class="gh">🏭 ${L("أوامر الإنتاج", "Orders")}</div>` + O.map(o => `<button data-k="o" data-id="${esc(o.id)}"><code>${esc(o.no)}</code> ${esc(prodName(o.product))} <span class="tag st-${o.status}">${esc(stageName(o.status))}</span></button>`).join("");
+  if (A.length) h += `<div class="gh">🏷️ ${L("الأكواد الإضافية", "Extra codes")}</div>` + A.map(a => `<button data-k="a" data-id="${esc(a.item)}"><code>${esc(a.add_code)}</code> ${esc(a.name)} <small>(${esc(a.item)})</small></button>`).join("");
+  box.innerHTML = h || `<div class="empty">${L("لا توجد نتائج", "No results")}</div>`;
+  box.classList.remove("hidden");
+  $$("button", box).forEach(b => b.onclick = () => {
+    box.classList.add("hidden"); $("gq").value = "";
+    const k = b.dataset.k, id = b.dataset.id;
+    if (k === "p") showProduct(id); else if (k === "m") showMaterial(id); else if (k === "o") showOrder(id);
+    else { if (Store.get("products", id)) showProduct(id); else if (Store.get("materials", id)) showMaterial(id); else go("codes", "list"); }
+  });
+}
+
+/* =====================================================================
+   التشغيل
+   ===================================================================== */
+function wireShell() {
+  $("loginForm").onsubmit = doLogin;
+  $("lgFirst").onclick = firstLogin;
+  $("lgLang").onclick = () => setLang(LANG === "en" ? "ar" : "en");
+  $("bLang").onclick = () => setLang(LANG === "en" ? "ar" : "en");
+  $("bOut").onclick = logout;
+  $("bRefresh").onclick = async () => { toast(L("جارِ التحديث…", "Reloading…")); await Store.load(); route(true); setSync(true); toast(L("✓ تم التحديث", "✓ Updated")); };
+  $("bTheme").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("pf-theme", t); } catch (e) {} };
+  $("bFx").onclick = () => { const off = document.body.classList.toggle("fx-off"); try { localStorage.setItem("pf-fx", off ? "off" : "on"); } catch (e) {} toast(off ? L("تم إيقاف الحركة", "Animation off") : L("🌳 الأشجار تتمايل من جديد", "🌳 Animation on")); };
+  try { if (localStorage.getItem("pf-fx") === "off") document.body.classList.add("fx-off"); } catch (e) {}
+  $("gq").oninput = debounce(globalSearch, 180);
+  $("gq").onkeydown = e => { if (e.key === "Escape") { $("gres").classList.add("hidden"); $("gq").blur(); } if (e.key === "Enter") { const b = $("gres").querySelector("button"); if (b) b.click(); } };
+  document.addEventListener("click", e => { if (!e.target.closest(".gsearch")) $("gres").classList.add("hidden"); });
+  document.addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("gq").focus(); } });
+  leafFx($("login")); leafFx($("app")); headFx();
+}
+function setLang(l) {
+  LANG = l; try { localStorage.setItem("pf-lang", l); } catch (e) {}
+  document.documentElement.lang = l; document.documentElement.dir = l === "en" ? "ltr" : "rtl";
+  paintLogin(); if (me) { paintShell(); route(true); }
+}
+async function boot() {
+  wireShell();
+  if (!CLOUD) await Local.load();
+  paintLogin();
+  try {
+    if (CLOUD) { const { data } = await sb.auth.getSession(); if (data.session) await afterAuth(); }
+    else { const u = sessionStorage.getItem("pf-user"); if (u) await afterAuth(u); }
+  } catch (e) { $("lgMsg").textContent = e.message; }
+}
+document.addEventListener("DOMContentLoaded", boot);
