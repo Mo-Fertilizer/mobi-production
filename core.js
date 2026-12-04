@@ -61,7 +61,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -163,7 +163,7 @@ const SET_DEFAULTS = {
   stages: 1, stage_code: "1", stage_name: "خط إنتاج الأسمدة", stage_kind: "آخر مرحلة", op_code: "1", op_name: "الأسمدة",
   branch_code: "1", branch_name: "الرياض", party_code: "1", party_name: "مخصبات زراعية", wo_code: "1", wo_name: "مميز1",
   cost_group: "1", cost_group_name: "عناصر التكلفة", cost_el: "1", cost_el_name: "أخرى", load_unit: "1", load_unit_name: "ساعة",
-  wa_phone: "", require_approval: true, low_stock_alert: true, doc_lang: "both", approval_steps: [], week_start: 0
+  wa_phone: "", require_approval: true, low_stock_alert: true, doc_lang: "both", approval_steps: [], week_start: 0, bal_source: "erp"
 };
 const S = () => ({ ...SET_DEFAULTS, ...(Store.get("settings", "main") || {}) });
 
@@ -610,6 +610,9 @@ const prodName = code => (Store.get("products", code) || {}).name || code;
 const matOf = code => Store.get("materials", code) || (Store.get("products", code) ? { code, name: prodName(code), unit: "K.G", typ: "raw", store: 12, issue: true } : null);
 const formulasOf = code => Store.list("formulas").filter(f => f.product === code).sort((a, b) => a.fno - b.fno);
 const productsSorted = () => Store.list("products").sort((a, b) => GROUPS.indexOf(a.grp) - GROUPS.indexOf(b.grp) || String(a.code).localeCompare(String(b.code)));
+// الرصيد: من حركات الموقع، أو من المتكامل مباشرة إذا كانت المزامنة التلقائية تعمل لهذا المخزن
+const erpSync = () => Store.get("sync", "erp") || null;
+const useErp = store => S().bal_source !== "site" && Store.list("erp_bal").some(r => String(r.store) === String(store));
 function balances(store) {
   const m = new Map();
   Store.list("moves").forEach(x => {
@@ -617,7 +620,85 @@ function balances(store) {
     const k = x.item; const r = m.get(k) || { item: k, in: 0, out: 0, bal: 0 };
     if (x.qty >= 0) r.in += x.qty; else r.out -= x.qty; r.bal += x.qty; m.set(k, r);
   });
+  if (store && useErp(store)) {
+    m.forEach(r => { r.site = r.bal; r.erp = null; });
+    Store.list("erp_bal").forEach(e => {
+      if (String(e.store) !== String(store)) return;
+      const r = m.get(e.item) || { item: e.item, in: 0, out: 0, bal: 0, site: 0 };
+      r.erp = num(e.qty); r.bal = r.erp; r.src = "erp"; m.set(e.item, r);
+    });
+  }
   return m;
+}
+function erpSyncBanner(store) {
+  const s = erpSync(), on = useErp(store);
+  if (!s && !on) return "";
+  const hrs = s ? (Date.now() - new Date(s.at).getTime()) / 36e5 : null;
+  const old = hrs == null || hrs > 24;
+  const ago = hrs == null ? "" : hrs < 1 ? `${Math.round(hrs * 60)} ${L("دقيقة", "min")}` : hrs < 48 ? `${Math.round(hrs)} ${L("ساعة", "h")}` : `${Math.round(hrs / 24)} ${L("يوم", "days")}`;
+  return `<div class="sum ${old ? "warn" : "ok"}">🔄 ${on ? L("الأرصدة من المتكامل", "Balances from the ERP") : L("أرصدة المتكامل غير مستخدمة لهذا المخزن", "ERP balances not used for this store")}${s ? ` • ${L("آخر تحديث", "Last update")}: <b>${dt(s.at)}</b> (${L("منذ", "")} ${ago}) • ${s.kept} ${L("صنف", "items")}${s.by ? ` • ${esc(s.by)}` : s.agent ? ` • ${esc(s.agent)}` : ""}${s.report_date ? ` • ${L("تقرير حتى", "report as of")} ${esc(s.report_date)}` : ""}` : ""}${old ? ` — ${L("اضغط «تحديث الأرصدة» بملف جديد من المتكامل", "press “Update balances” with a new ERP file")}` : ""}</div>`;
+}
+/* ---------- تحديث الأرصدة يدوياً من ملف المتكامل (تقرير «رصيد المخزن في يوم معين /كمية» ← زر Excel) ---------- */
+// تحويل وحدة المتكامل إلى وحدة الموقع: طن ×1000، كيلو كما هو، حبة/رول كما هو، عبوة/سطل/زجاجة × وزن العبوة
+function erpToSite(item, unit, q) {
+  const u = String(unit || "");
+  if (/طن/.test(u)) return q * 1000;
+  if (!u || /كيلو|كجم|kg/i.test(u)) return q;
+  if (/حب|رول|pc/i.test(u)) return q;
+  const p = Store.get("products", item);
+  return p && num(p.pack_kg) ? q * num(p.pack_kg) : q;
+}
+function parseBalanceReport(rows) {
+  let store = null, date = "";
+  const out = [];
+  rows.forEach(r => {
+    const c0 = cleanCell(r[0]);
+    const di = r.findIndex(x => /حتى\s*تاريخ/.test(x)); if (di >= 0 && r[di + 1]) date = cleanCell(r[di + 1]);
+    if (/^كود\s*المخزن/.test(c0)) { store = cleanCell(r[1]); return; }
+    if (!store || !c0 || /^كود\s*الصنف|^[اإ]جمال/.test(c0)) return;
+    const unit = cleanCell(r[2]), qs = cleanCell(r[3]).replace(/,/g, "");
+    if (!unit || qs === "" || !isFinite(Number(qs))) return;
+    out.push({ store, item: c0, name: cleanCell(r[1]), unit, erp_qty: Number(qs) });
+  });
+  return { date, rows: out };
+}
+async function importErpBalances() {
+  if (!(isAdmin() || can("s.move"))) return toast(L("لا تملك صلاحية تحديث الأرصدة", "No permission"));
+  const file = await pickFile(".csv,.txt,.xlsx,.xls"); if (!file) return;
+  let parsed;
+  try { parsed = parseBalanceReport(await readErpTable(file)); } catch (e) { return toast("⚠ " + e.message, 5000); }
+  if (!parsed.rows.length) return toast(L("الملف ليس تقرير «رصيد المخزن في يوم معين /كمية» أو لا يحتوي أصنافاً", "Not a store balance report"), 6000);
+  const known = c => Store.get("products", c) || Store.get("materials", c);
+  const keep = parsed.rows.filter(r => known(r.item)).map(r => ({ ...r, qty: round(erpToSite(r.item, r.unit, r.erp_qty), 4) }));
+  const skip = parsed.rows.filter(r => !known(r.item));
+  const stores = [...new Set(keep.map(r => r.store))];
+  const prev = new Map(Store.list("erp_bal").map(e => [e.id, e]));
+  const ids = new Set(keep.map(r => `${r.store}|${r.item}`));
+  const zero = Store.list("erp_bal").filter(e => stores.includes(String(e.store)) && !ids.has(e.id) && num(e.qty) !== 0);
+  const changed = keep.filter(r => { const p = prev.get(`${r.store}|${r.item}`); return !p || round(num(p.qty), 4) !== r.qty; });
+  const b = openDlg(`🔄 ${L("تحديث الأرصدة من المتكامل", "Update balances from the ERP")}`, `
+    <p class="note">${esc(file.name)}${parsed.date ? ` • ${L("التقرير حتى تاريخ", "Report as of")} <b>${esc(parsed.date)}</b>` : ""}</p>
+    <div class="kpis">
+      ${stores.map(s => `<div class="kpi main"><div class="l">${L("مخزن", "Store")} ${esc(s)}</div><div class="v">${keep.filter(r => r.store === s).length}</div><div class="s">${L("صنف مخصبات", "fertilizer items")}</div></div>`).join("")}
+      <div class="kpi k4"><div class="l">${L("أرصدة تغيرت", "Changed")}</div><div class="v">${changed.length}</div></div>
+      <div class="kpi k3"><div class="l">${L("أصبحت صفراً", "Now zero")}</div><div class="v">${zero.length}</div></div>
+      <div class="kpi"><div class="l">${L("أصناف ليست في الموقع (تجاهل)", "Not in site (ignored)")}</div><div class="v">${skip.length}</div></div>
+    </div>
+    <div class="tw mt" style="max-height:340px;overflow:auto"><table><thead><tr><th>${L("مخزن", "Store")}</th><th>${L("الصنف", "Item")}</th><th>${L("في المتكامل", "In ERP")}</th><th>${L("في الموقع", "In site")}</th><th>${L("الرصيد السابق", "Previous")}</th></tr></thead><tbody>
+      ${changed.slice(0, 200).map(r => { const p = prev.get(`${r.store}|${r.item}`); return `<tr><td>${esc(r.store)}</td><td><code>${esc(r.item)}</code> <small dir="ltr">${esc(r.name)}</small></td><td class="n">${fmt(r.erp_qty, 3)} ${esc(r.unit)}</td><td class="n"><b>${fmt(r.qty, 2)}</b> ${esc((matOf(r.item) || {}).unit || "")}</td><td class="n">${p ? fmt(p.qty, 2) : "—"}</td></tr>`; }).join("") || `<tr><td colspan="5" class="note">${L("لا يوجد تغيير عن آخر تحديث", "No change since last update")}</td></tr>`}
+    </tbody></table></div>
+    ${skip.length ? `<details class="mt"><summary style="cursor:pointer">${L("أصناف في الملف وليست في الموقع", "Items not in the site")} (${skip.length})</summary>${skip.map(r => `<div><code>${esc(r.item)}</code> <span dir="ltr">${esc(r.name)}</span> — ${fmt(r.erp_qty, 3)} ${esc(r.unit)}</div>`).join("")}</details>` : ""}
+    <div class="foot"><button class="btn ghost" onclick="closeDlg('dlg2')">${L("إلغاء", "Cancel")}</button><button class="btn green" id="ebGo">🔄 ${L("تأكيد تحديث الأرصدة", "Confirm update")}</button></div>`, "mid", "dlg2");
+  $("ebGo").onclick = async () => {
+    $("ebGo").disabled = true;
+    try {
+      const at = nowIso();
+      await Store.putMany("erp_bal", [...keep.map(r => ({ id: `${r.store}|${r.item}`, store: r.store, item: r.item, qty: r.qty, erp_qty: r.erp_qty, erp_unit: r.unit, at })), ...zero.map(e => ({ ...e, qty: 0, erp_qty: 0, at }))]);
+      await Store.put("sync", { id: "erp", at, kept: keep.length, changed: changed.length, zeroed: zero.length, stores, file: file.name, report_date: parsed.date, by: me.full_name });
+      await Store.log("import", "erp_bal", file.name, `${L("تحديث الأرصدة من المتكامل", "ERP balance update")} • ${keep.length} ${L("صنف", "items")} • ${L("تغير", "changed")} ${changed.length}${parsed.date ? " • " + parsed.date : ""}`);
+      closeDlg("dlg2"); toast(L("✓ تم تحديث الأرصدة من المتكامل", "✓ Balances updated"), 4000); route(true);
+    } catch (e) { $("ebGo").disabled = false; toast("⚠ " + (e.message || e), 5000); }
+  };
 }
 function litersOf(p, kg) { if (!p || p.unit !== "LITER") return 0; if (p.liters) return kg * p.liters / 1000; if (p.sg) return kg / p.sg; return 0; }
 function packsOf(p, kg) { return p && p.pack_kg ? kg / p.pack_kg : 0; }

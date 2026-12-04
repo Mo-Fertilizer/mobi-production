@@ -208,10 +208,12 @@ function itemName(code) { const m = Store.get("materials", code); if (m) return 
 function stockView(m, store, isFg) {
   let q = "", onlyNZ = false;
   const title = isFg ? L("رصيد مخزن المنتج التام", "Finished goods stock") : L("رصيد مخزن الخامات ومواد التعبئة", "Raw & packing stock");
-  m.innerHTML = `<div class="card"><h2>📊 ${title} (${esc(store)}) <span class="act">${can("s.move") ? `<button class="btn sm" id="stMv">➕ ${L("حركة مخزنية", "Stock move")}</button><button class="btn sm ghost" id="stImp">📥 ${L("استيراد أرصدة من Excel", "Import balances")}</button>` : ""}${exportBar("st" + store)}</span></h2>
+  m.innerHTML = `<div class="card"><h2>📊 ${title} (${esc(store)}) <span class="act">${isAdmin() || can("s.move") ? `<button class="btn sm green" id="stErp">🔄 ${L("تحديث الأرصدة", "Update balances")}</button>` : ""}${can("s.move") ? `<button class="btn sm" id="stMv">➕ ${L("حركة مخزنية", "Stock move")}</button><button class="btn sm ghost" id="stImp">📥 ${L("استيراد أرصدة من Excel", "Import balances")}</button>` : ""}${exportBar("st" + store)}</span></h2>
     <div class="toolbar"><input type="search" class="grow" id="stQ" placeholder="${L("بحث بالكود أو الاسم…", "Search…")}"><label><input type="checkbox" id="stNZ"> ${L("الأصناف التي لها حركة فقط", "Only items with movement")}</label></div><div id="stList"></div>
     <p class="note">${isFg ? L("الأرصدة بالكيلو جرام. الاستلام يتم تلقائياً عند (تم الإنتاج) في أمر الإنتاج.", "Balances in kg; receipts are posted automatically when an order is produced.") : L("الصرف يتم تلقائياً عند (صرف الخامات) في أمر الإنتاج. أضف الرصيد الافتتاحي والوارد من زر حركة مخزنية أو استيراد Excel (عمودين: الكود، الكمية).", "Issues are automatic from orders. Add opening/receipts via Stock move or Excel import (code, qty).")}</p></div>`;
   const cols = [{ k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, ...(isFg ? [{ k: "grp", t: L("المجموعة", "Group"), f: r => r.grp ? `<span class="tag ${r.grp}">${esc(r.grp)}</span>` : "" }] : [{ k: "typ", t: L("النوع", "Type"), f: r => esc(typName(r.typ)), x: r => typName(r.typ) }]), { k: "unit", t: L("الوحدة", "Unit") }, { k: "in", t: L("وارد", "In"), n: 1, d: 2, sum: 1 }, { k: "out", t: L("منصرف", "Out"), n: 1, d: 2, sum: 1 }, { k: "bal", t: L("الرصيد", "Balance"), n: 1, d: 2, sum: 1, f: r => `<b style="color:${r.bal < 0 ? "var(--red)" : r.low ? "var(--amber)" : "inherit"}">${fmt(r.bal, 2)}</b>` }, ...(isFg ? [{ k: "packs", t: L("عبوات", "Packs"), n: 1, d: 1 }] : [{ k: "min_qty", t: L("حد الطلب", "Min"), n: 1, d: 0 }])];
+  if (useErp(store)) cols.splice(cols.findIndex(c => c.k === "bal") + 1, 0, { k: "site", t: L("حسب حركات الموقع", "Per site moves"), n: 1, d: 2 });
+  $("stList").insertAdjacentHTML("beforebegin", erpSyncBanner(store));
   let rows = [];
   const draw = () => {
     const bal = balances(store);
@@ -219,13 +221,14 @@ function stockView(m, store, isFg) {
       : [...Store.list("materials").map(x => ({ item: x.code, name: x.name, typ: x.typ, unit: x.unit, min_qty: x.min_qty })), ...Store.list("products").filter(p => String(p.store) === String(store)).map(p => ({ item: p.code, name: p.name, typ: "raw", unit: "K.G" }))];
     const seen = new Set(base.map(b => b.item));
     bal.forEach((v, k) => { if (!seen.has(k)) base.push({ item: k, name: itemName(k), unit: (matOf(k) || {}).unit || "" }); });
-    rows = base.map(b => { const v = bal.get(b.item) || { in: 0, out: 0, bal: 0 }; return { ...b, in: v.in, out: v.out, bal: v.bal, packs: b.pack_kg ? v.bal / b.pack_kg : null, low: num(b.min_qty) > 0 && v.bal < num(b.min_qty), has: !!bal.get(b.item) }; })
+    rows = base.map(b => { const v = bal.get(b.item) || { in: 0, out: 0, bal: 0 }; return { ...b, in: v.in, out: v.out, bal: v.bal, site: v.site ?? null, packs: b.pack_kg ? v.bal / b.pack_kg : null, low: num(b.min_qty) > 0 && v.bal < num(b.min_qty), has: !!bal.get(b.item) }; })
       .filter(r => (!onlyNZ || r.has) && searchMatch(q, r.item, r.name, addCodeOf(r.item))).sort((a, b) => String(a.item).localeCompare(String(b.item)));
     mountTable($("stList"), cols, rows, { click: r => moveHistory(r.item, store), total: 1, rowCls: r => r.bal < 0 ? "bad" : r.low ? "warn" : "" });
   };
   $("stQ").oninput = debounce(() => { q = $("stQ").value.trim(); draw(); }); $("stNZ").onchange = () => { onlyNZ = $("stNZ").checked; draw(); };
   if ($("stMv")) $("stMv").onclick = () => moveDlg(store);
   if ($("stImp")) $("stImp").onclick = () => importBalances(store);
+  if ($("stErp")) $("stErp").onclick = () => importErpBalances();
   draw();
   wireExport(m, "st" + store, () => ({ title: `${title} (${store})`, sub: L("حتى تاريخ", "As of") + " " + today(), file: `Stock_${store}`, cols: cols.map(c => ({ ...c, f: null })), rows }));
 }
