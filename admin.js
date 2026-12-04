@@ -7,6 +7,33 @@ const inRange = d => (!RP.from || d >= RP.from) && (!RP.to || d <= RP.to);
 const grpOk = code => !RP.grp || (Store.get("products", code) || {}).grp === RP.grp;
 const C = (k, t, o = {}) => ({ k, t, ...o });
 const REPORTS = () => [
+  // ---------- خطة العمل ----------
+  { id: "work.vsActual", sec: "work", t: L("الخطة مقابل الفعلي حسب الأسبوع", "Plan vs actual by week"), d: L("الكمية المخططة والمنتجة ونسبة الإنجاز", "Planned, produced and achievement"), run() {
+    const m = new Map();
+    plRows(RP.from || "0000", RP.to || "9999").filter(r => r.kind === "prod" && r.st !== "cancelled" && grpOk(r.product)).forEach(r => { const w = weekStartOf(r.date); const x = m.get(w) || { wk: w, to: addDays(w, 6), n: 0, qty: 0, actual: 0, done: 0, late: 0 }; x.n++; x.qty += num(r.qty); x.actual += r.actual; if (r.st === "done") x.done++; if (r.date < today() && r.st !== "done") x.late++; m.set(w, x); });
+    return { cols: [C("wk", L("بداية الأسبوع", "Week start")), C("to", L("نهاية الأسبوع", "Week end")), C("n", L("بنود الإنتاج", "Items"), { n: 1, d: 0, sum: 1 }), C("qty", L("المخطط كجم", "Planned kg"), { n: 1, d: 0, sum: 1 }), C("actual", L("المنتج كجم", "Produced kg"), { n: 1, d: 0, sum: 1 }), C("pct", L("نسبة الإنجاز %", "Achieved %"), { n: 1, d: 1 }), C("done", L("منجز", "Done"), { n: 1, d: 0, sum: 1 }), C("late", L("متأخر", "Late"), { n: 1, d: 0, sum: 1 })],
+      rows: [...m.values()].sort((a, b) => a.wk.localeCompare(b.wk)).map(x => ({ ...x, pct: x.qty ? x.actual / x.qty * 100 : 0 })) };
+  } },
+  { id: "work.byProduct", sec: "work", t: L("الخطة مقابل الفعلي حسب المنتج", "Plan vs actual by product"), d: L("لكل منتج في الفترة", "Per product in period"), run() {
+    const m = new Map();
+    plRows(RP.from || "0000", RP.to || "9999").filter(r => r.kind === "prod" && r.st !== "cancelled" && grpOk(r.product)).forEach(r => { const x = m.get(r.product) || { grp: r.grp, product: r.product, pname: r.pname, n: 0, qty: 0, actual: 0 }; x.n++; x.qty += num(r.qty); x.actual += r.actual; m.set(r.product, x); });
+    return { cols: [C("grp", L("المجموعة", "Group")), C("product", L("الكود", "Code")), C("pname", L("المنتج", "Product")), C("n", L("بنود", "Items"), { n: 1, d: 0, sum: 1 }), C("qty", L("المخطط كجم", "Planned kg"), { n: 1, d: 0, sum: 1 }), C("actual", L("المنتج كجم", "Produced kg"), { n: 1, d: 0, sum: 1 }), C("pct", L("نسبة الإنجاز %", "Achieved %"), { n: 1, d: 1 })],
+      rows: [...m.values()].map(x => ({ ...x, pct: x.qty ? x.actual / x.qty * 100 : 0 })).sort((a, b) => b.qty - a.qty) };
+  } },
+  { id: "work.byOwner", sec: "work", t: L("إنجاز الفريق حسب المسئول", "Team completion by owner"), d: L("البنود والمهام لكل شخص", "Items and tasks per person"), run() {
+    const m = new Map();
+    plRows(RP.from || "0000", RP.to || "9999").filter(r => r.st !== "cancelled").forEach(r => { const k = r.assignee || "—"; const x = m.get(k) || { who: r.who || "—", n: 0, done: 0, progress: 0, postponed: 0, late: 0 }; x.n++; if (r.st === "done") x.done++; if (r.st === "progress") x.progress++; if (r.st === "postponed") x.postponed++; if (r.date < today() && r.st !== "done") x.late++; m.set(k, x); });
+    return { cols: [C("who", L("المسئول", "Owner")), C("n", L("إجمالي البنود", "Items"), { n: 1, d: 0, sum: 1 }), C("done", L("منجز", "Done"), { n: 1, d: 0, sum: 1 }), C("progress", L("قيد التنفيذ", "In progress"), { n: 1, d: 0, sum: 1 }), C("postponed", L("مؤجل", "Postponed"), { n: 1, d: 0, sum: 1 }), C("late", L("متأخر", "Late"), { n: 1, d: 0, sum: 1 }), C("pct", L("نسبة الإنجاز %", "Done %"), { n: 1, d: 1 })],
+      rows: [...m.values()].map(x => ({ ...x, pct: x.n ? x.done / x.n * 100 : 0 })) };
+  } },
+  { id: "work.list", sec: "work", t: L("كل بنود الخطة في فترة", "All plan items in period"), d: L("الإنتاج والمهام بالحالة", "Production and tasks with status"), run() {
+    return { cols: [C("date", L("التاريخ", "Date")), C("kind", L("النوع", "Type")), C("product", L("الكود", "Code")), C("pname", L("المنتج / المهمة", "Product / task")), C("qty", L("المخطط كجم", "Planned kg"), { n: 1, d: 0, sum: 1 }), C("actual", L("الفعلي كجم", "Actual kg"), { n: 1, d: 0, sum: 1 }), C("order_no", L("أمر الإنتاج", "Order")), C("who", L("المسئول", "Owner")), C("st", L("الحالة", "Status")), C("notes", L("ملاحظات", "Notes"))],
+      rows: plRows(RP.from || "0000", RP.to || "9999").filter(r => grpOk(r.product) || r.kind === "task").sort((a, b) => a.date.localeCompare(b.date)).map(r => ({ ...r, kind: PL_KIND()[r.kind], pname: r.kind === "prod" ? r.pname : r.title, st: plStName(r.st) })) };
+  } },
+  { id: "work.postponed", sec: "work", t: L("المؤجل والمتأخر", "Postponed & overdue"), d: L("لمتابعة أسباب التأخير", "Follow up delays"), run() {
+    return { cols: [C("date", L("التاريخ", "Date")), C("pname", L("المنتج / المهمة", "Product / task")), C("qty", L("المخطط كجم", "Planned kg"), { n: 1, d: 0 }), C("who", L("المسئول", "Owner")), C("st", L("الحالة", "Status")), C("late", L("متأخر (يوم)", "Days late"), { n: 1, d: 0 }), C("notes", L("السبب / ملاحظات", "Reason / notes"))],
+      rows: plRows(RP.from || "0000", RP.to || "9999").filter(r => r.st === "postponed" || (r.date < today() && !["done", "cancelled"].includes(r.st))).map(r => ({ ...r, pname: r.kind === "prod" ? `${r.product} ${r.pname}` : r.title, st: plStName(r.st), late: Math.max(0, Math.round((new Date(today()) - new Date(r.date)) / 864e5)) })) };
+  } },
   // ---------- الإنتاج ----------
   { id: "prod.orders", sec: "prod", t: L("أوامر الإنتاج في فترة", "Orders in period"), d: L("كل الأوامر بمراحلها", "All orders with stage"), run() {
     return { cols: [C("no", L("رقم الأمر", "No")), C("date", L("التاريخ", "Date")), C("product", L("الكود", "Code")), C("pname", L("المنتج", "Product")), C("fno", L("فورمة", "F")), C("batch", L("التشغيلة", "Batch")), C("qty", L("الكمية كجم", "Qty kg"), { n: 1, d: 0, sum: 1 }), C("produced", L("المنتج كجم", "Produced"), { n: 1, d: 0, sum: 1 }), C("st", L("المرحلة", "Stage"))],
@@ -82,7 +109,7 @@ const REPORTS = () => [
     return { cols: [C("code", L("الكود", "Code")), C("name", L("المنتج", "Product")), C("grp", L("المجموعة", "Group")), C("sug", L("الكود المقترح", "Suggested"))], rows: Store.list("products").filter(p => !p.add_code || !Store.list("addcodes").some(a => a.add_code === p.add_code)).map(p => ({ ...p, sug: p.add_code || nextAddCode(p.grp) })) };
   } }
 ];
-const SEC_NAMES = () => ({ prod: L("🏭 الإنتاج", "🏭 Production"), fg: L("📦 المنتج التام", "📦 Finished goods"), raw: L("🧪 الخامات", "🧪 Raw materials"), archive: L("🗂️ الأرشيف", "🗂️ Archive"), codes: L("🏷️ الأكواد", "🏷️ Codes") });
+const SEC_NAMES = () => ({ prod: L("🏭 الإنتاج", "🏭 Production"), fg: L("📦 المنتج التام", "📦 Finished goods"), raw: L("🧪 الخامات", "🧪 Raw materials"), archive: L("🗂️ الأرشيف", "🗂️ Archive"), work: L("🗓️ خطة العمل", "🗓️ Work plan"), codes: L("🏷️ الأكواد", "🏷️ Codes") });
 let RC_SEL = {};
 function reportCenter(m, secs) {
   const reps = REPORTS().filter(r => !secs || secs.includes(r.sec));
@@ -182,8 +209,13 @@ VIEW_FN["admin/settings"] = (m) => {
       ${f("app_title", L("اسم النظام", "App title"))}${f("company", L("اسم المنشأة (عربي)", "Company (Arabic)"))}${f("company_en", L("اسم المنشأة (إنجليزي)", "Company (English)"), { ltr: 1 })}
       ${f("store_raw", L("كود مخزن الخامات", "Raw store code"), { ltr: 1 })}${f("store_fg", L("كود مخزن المنتج التام", "FG store code"), { ltr: 1 })}${f("order_prefix", L("بادئة رقم أمر الإنتاج", "Order no prefix"), { ltr: 1 })}
       ${f("batch_pattern", L("نمط رقم التشغيلة", "Batch pattern"), { ltr: 1 })}${f("wa_phone", L("رقم واتساب الافتراضي للإرسال", "Default WhatsApp no"), { ltr: 1 })}
+      <div><label>${L("لغة النماذج المصدرة (PDF / طباعة / Excel / واتساب)", "Exported forms language")}</label><select data-k="doc_lang"><option value="both">${L("عربي + إنجليزي معاً", "Arabic + English")}</option><option value="en" ${s.doc_lang === "en" ? "selected" : ""}>English only</option><option value="ar" ${s.doc_lang === "ar" ? "selected" : ""}>${L("عربي فقط", "Arabic only")}</option></select></div>
+      <div><label>${L("أول يوم في أسبوع الخطة", "Plan week starts on")}</label><select data-k="week_start">${DAY_NAMES().map((d, i) => `<option value="${i}" ${+s.week_start === i ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></div>
       <div><label>${L("تعديلات البيانات الأساسية", "Master-data edits")}</label><select data-k="require_approval"><option value="true">${L("تحتاج اعتماد المدير", "Need admin approval")}</option><option value="false" ${s.require_approval === false || s.require_approval === "false" ? "selected" : ""}>${L("مباشرة لمن لديه صلاحية التعديل", "Direct for editors")}</option></select></div>
     </div><p class="note">${L("نمط التشغيلة: {RUN} كود التشغيلة، {CODE} كود المنتج، {YY} أو {YYYY} السنة، {MM} الشهر، {SEQ} مسلسل الأمر.", "Batch pattern tokens: {RUN} {CODE} {YY} {YYYY} {MM} {SEQ}.")}</p></div>
+    <div class="card"><h2>✅ ${L("مراحل اعتماد أمر الإنتاج", "Production order approval steps")} <span class="act"><button class="btn sm green" id="apAdd">➕ ${L("إضافة مرحلة", "Add step")}</button><button class="btn sm" id="apSave">💾 ${L("حفظ المراحل", "Save steps")}</button></span></h2>
+      <p class="note">${L("يمر أمر الإنتاج على المراحل بالترتيب، ولا يصبح «معتمداً» إلا بعد آخر مرحلة. يظهر لكل شخص تنبيه في لوحة المتابعة بالأوامر المتوقفة على اعتماده. اترك القائمة فارغة لاعتماد من خطوة واحدة لمن لديه صلاحية «اعتماد الأمر».", "Orders pass the steps in order and become Approved after the last one. Each assignee sees the orders waiting for them on the dashboard. Leave empty for single-step approval.")}</p>
+      <div class="steps-ed" id="apList"></div></div>
     <div class="card"><h2>🧾 ${L("القيم الافتراضية لشاشة التشغيلة النمطية في المتكامل", "ERP standard-run defaults")}</h2><div class="form f4">
       ${f("run_qty", L("كمية الإنتاج", "Run qty"), { type: "number" })}${f("stages", L("عدد المراحل", "Stages"), { type: "number" })}${f("unit_kg_code", L("كود وحدة الكيلو", "kg unit code"))}${f("unit_kg_name", L("اسم وحدة الكيلو", "kg unit name"))}
       ${f("unit_l_code", L("كود وحدة اللتر", "L unit code"))}${f("unit_l_name", L("اسم وحدة اللتر", "L unit name"))}${f("stage_code", L("كود المرحلة", "Stage code"))}${f("stage_name", L("اسم المرحلة", "Stage name"))}
@@ -196,9 +228,36 @@ VIEW_FN["admin/settings"] = (m) => {
       <div class="sum">${CLOUD ? `🟢 ${L("متصل بقاعدة البيانات — كل الأجهزة ترى نفس البيانات لحظياً", "Connected — all devices share live data")}` : `🟡 ${L("وضع تجريبي — البيانات في هذا المتصفح فقط. لربط الأجهزة: ضع بيانات Supabase في ملف config.js (راجع README).", "Demo mode — data in this browser only. Fill config.js to go multi-device (see README).")}`}</div>
       <div class="kpis mt">${TABLES.filter(t => t !== "settings").map(t => `<div class="kpi"><div class="l">${esc(t)}</div><div class="v">${DB.t[t].size}</div></div>`).join("")}</div>
       <div class="row mt"><button class="btn" id="seBk">💾 ${L("تنزيل نسخة احتياطية كاملة (JSON)", "Download full backup (JSON)")}</button><button class="btn ghost" id="seRs">📥 ${L("استعادة من نسخة احتياطية", "Restore backup")}</button><button class="btn ghost" id="seSeed">🌱 ${L("إعادة تحميل البيانات المعتمدة (المنتجات والفورمات)", "Reload approved master data")}</button>${CLOUD ? "" : `<button class="btn red" id="seClr">🗑️ ${L("مسح كل بيانات المتصفح", "Clear browser data")}</button>`}</div></div>`;
+  // محرر مراحل الاعتماد
+  let steps = (s.approval_steps || []).map(x => ({ ...x, users: [...(x.users || [])] }));
+  const users = DB.users.filter(u => u.active !== false);
+  const drawSteps = () => {
+    $("apList").innerHTML = steps.length ? steps.map((st, i) => `<div class="stp" data-i="${i}"><span class="n">${i + 1}</span>
+      <div><label>${L("اسم المرحلة", "Step name")}</label><input data-f="name" value="${esc(st.name)}" placeholder="${L("مثال: مدير الإنتاج", "e.g. Production manager")}"></div>
+      <div><label>${L("الاسم بالإنجليزي", "English name")}</label><input data-f="name_en" class="ltr" value="${esc(st.name_en || "")}" placeholder="Production manager"></div>
+      <div><label>${L("المسئول عن الاعتماد", "Approver(s)")}</label><div class="users">${users.map(u => `<label><input type="checkbox" data-u="${esc(u.email)}" ${isStepUser(st, u.email) ? "checked" : ""}> ${esc(u.full_name || u.email)}</label>`).join("")}</div></div>
+      <div class="row" style="flex-wrap:nowrap"><button class="btn xs ghost" data-mv="-1" ${i ? "" : "disabled"}>▲</button><button class="btn xs ghost" data-mv="1" ${i < steps.length - 1 ? "" : "disabled"}>▼</button><button class="btn xs red" data-del>✕</button></div></div>`).join("")
+      : `<div class="sum">${L("لا توجد مراحل — الاعتماد من خطوة واحدة.", "No steps — single-step approval.")}</div>`;
+    $$(".stp", $("apList")).forEach(row => {
+      const i = +row.dataset.i;
+      $$("[data-f]", row).forEach(inp => inp.oninput = () => steps[i][inp.dataset.f] = inp.value);
+      $$("[data-u]", row).forEach(cb => cb.onchange = () => { const e = cb.dataset.u; steps[i].users = cb.checked ? [...new Set([...steps[i].users, e])] : steps[i].users.filter(x => x !== e); });
+      $$("[data-mv]", row).forEach(bt => bt.onclick = () => { const j = i + +bt.dataset.mv; [steps[i], steps[j]] = [steps[j], steps[i]]; drawSteps(); });
+      row.querySelector("[data-del]").onclick = () => { steps.splice(i, 1); drawSteps(); };
+    });
+  };
+  drawSteps();
+  $("apAdd").onclick = () => { steps.push({ id: uid().slice(0, 8), name: "", name_en: "", users: [] }); drawSteps(); };
+  $("apSave").onclick = async () => {
+    const clean = steps.map(x => ({ ...x, name: (x.name || "").trim(), name_en: (x.name_en || "").trim() })).filter(x => x.name);
+    if (clean.some(x => !x.users.length) && !await ask(L("توجد مرحلة بدون مسئول — سيعتمدها المدير أو من لديه صلاحية «اعتماد الأمر». متابعة؟", "A step has no approver — admins / approvers will handle it. Continue?"))) return;
+    await Store.put("settings", { ...S(), id: "main", approval_steps: clean });
+    await Store.log("update", "settings", "approval_steps", clean.map((x, i) => `${i + 1}. ${x.name} (${x.users.map(userName).join("، ") || "—"})`).join(" • "));
+    toast(L("✓ تم حفظ مراحل الاعتماد", "✓ Approval steps saved")); route(true);
+  };
   $("seSave").onclick = async () => {
-    const n = { ...s, id: "main" };
-    $$("[data-k]", m).forEach(i => { const k = i.dataset.k; n[k] = k === "require_approval" ? i.value === "true" : (["run_qty", "stages"].includes(k) ? num(i.value) : i.value.trim()); });
+    const n = { ...S(), id: "main" };
+    $$("[data-k]", m).forEach(i => { const k = i.dataset.k; n[k] = k === "require_approval" ? i.value === "true" : (["run_qty", "stages", "week_start"].includes(k) ? num(i.value) : i.value.trim()); });
     await Store.put("settings", n); await Store.log("update", "settings", "main", L("تعديل الإعدادات", "Settings changed")); toast(L("✓ تم حفظ الإعدادات", "✓ Saved")); paintShell(); route(true);
   };
   $("seBk").onclick = () => { const o = { app: "pf", at: nowIso(), tables: Object.fromEntries(TABLES.map(t => [t, Store.list(t)])), users: DB.users.map(u => ({ ...u, pass: undefined })) }; download(new Blob([JSON.stringify(o, null, 1)], { type: "application/json" }), `backup_${today()}.json`); Store.log("backup", "", "", "JSON"); };

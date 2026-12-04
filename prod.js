@@ -12,8 +12,21 @@ const stageTag = s => `<span class="tag st-${s}">${esc(stageName(s))}</span>`;
 function stageBar(o) {
   if (o.status === "cancelled") return `<div class="sum bad">⛔ ${L("أمر ملغي", "Cancelled")} ${o.cancel_reason ? "— " + esc(o.cancel_reason) : ""}</div>`;
   const i = stageIdx(o.status);
-  return `<div class="stages">${STAGES().map((s, k) => `<div class="stg ${k < i || (k === i && k === 5) ? "done" : k === i ? "cur" : ""}"><span class="dot">${k < i || (k === i && k === 5) ? "✓" : k + 1}</span>${esc(s[1])}</div>`).join("")}</div>`;
+  return `<div class="stages">${STAGES().map((s, k) => `<div class="stg ${k < i || (k === i && k === 5) ? "done" : k === i ? "cur" : ""}"><span class="dot">${k < i || (k === i && k === 5) ? "✓" : k + 1}</span>${esc(s[1])}</div>`).join("")}</div>${apprBar(o)}`;
 }
+// شريط مراحل الاعتماد: من اعتمد، وأين الأمر الآن
+function apprBar(o) {
+  const steps = apprSteps(), got = o.appr || [];
+  if (!steps.length && !got.length) return "";
+  const list = steps.length ? steps : got.map(g => ({ id: g.step, name: g.name, name_en: g.name_en }));
+  const curI = o.status === "draft" ? got.length : -1;
+  return `<div class="appr">${o.returned ? `<div class="as cur" style="border-color:var(--coral)">↩️ ${L("مُرجع للتعديل", "Returned")}: ${esc(o.returned.reason || "")} <small>${esc(o.returned.by || "")}</small></div>` : ""}${list.map((st, k) => {
+    const g = got[k], ok = !!g || (o.status !== "draft" && o.status !== "cancelled" && !steps.length);
+    const who = g ? `${esc(g.by)} • ${dt(g.at)}` : (st.users || []).map(userName).map(esc).join("، ") || L("أي معتمد", "any approver");
+    return `<div class="as ${g ? "ok" : k === curI && !o.returned ? "cur" : ""}">${g ? "✅" : k === curI ? "⏳" : "○"} ${esc(stepName(st))} <small>${who}</small></div>`;
+  }).join("")}</div>`;
+}
+const orderStageCell = o => `${stageTag(o.status)}${o.status === "draft" ? `<span class="where">${esc(whereNow(o))}</span>` : ""}`;
 
 /* ============================ لوحة المتابعة ============================ */
 VIEW_FN["home"] = (m) => {
@@ -28,7 +41,12 @@ VIEW_FN["home"] = (m) => {
   const low = M.filter(x => num(x.min_qty) > 0 && (bal.get(x.code)?.bal || 0) < num(x.min_qty));
   const cnt = g => P.filter(p => p.grp === g).length;
   const revOpen = Store.list("reviews").filter(r => !r.done).length;
-  m.innerHTML = `
+  const myW = myPendingOrders(), myR = myReturnedOrders();
+  const waitCard = (myW.length || myR.length) ? `<div class="card mywait"><h2>🔔 ${L("بانتظار إجراء منك", "Waiting for your action")} <span class="tag gold">${myW.length + myR.length}</span></h2>
+    ${myW.map(o => { const a = apprState(o); return `<div class="it">⏳ <a href="#" data-o="${esc(o.id)}"><code>${esc(o.no)}</code></a> <b dir="ltr">${esc(prodName(o.product))}</b> • ${fmt(o.qty)} ${L("كجم", "kg")} • <span class="tag gold">${esc(a.step ? stepName(a.step) : L("اعتماد", "Approval"))}</span> <small class="note">${L("أنشأه", "by")} ${esc(o.created_by_name || "")} • ${dt(o.created_at)}</small><span class="sp"></span><button class="btn sm green" data-ap="${esc(o.id)}">✅ ${L("اعتماد", "Approve")}</button><button class="btn sm ghost" data-o="${esc(o.id)}">${L("فتح", "Open")}</button></div>`; }).join("")}
+    ${myR.map(o => `<div class="it">↩️ <a href="#" data-o="${esc(o.id)}"><code>${esc(o.no)}</code></a> <b dir="ltr">${esc(prodName(o.product))}</b> • ${L("أُرجع للتعديل", "Returned for edit")}: ${esc(o.returned.reason || "")} <small class="note">${esc(o.returned.by || "")}</small><span class="sp"></span><button class="btn sm ghost" data-o="${esc(o.id)}">${L("فتح", "Open")}</button></div>`).join("")}
+  </div>` : "";
+  m.innerHTML = `${waitCard}
   <div class="kpis">
     <div class="kpi main" data-go="fg/catalog"><div class="l">${L("المنتجات", "Products")}</div><div class="v">${P.length}</div><div class="s">${L("فورمات", "Formulas")}: ${F.length}</div></div>
     <div class="kpi k1" data-go="fg/catalog"><div class="l">Granular</div><div class="v">${cnt("Granular")}</div><div class="s">${L("محبب", "Granular")}</div></div>
@@ -50,14 +68,15 @@ VIEW_FN["home"] = (m) => {
   </div>`;
   $$("[data-go]", m).forEach(k => k.onclick = () => { const [v, s] = k.dataset.go.split("/"); go(v, s); });
   const last = O.slice().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 8);
-  mountTable($("hOrders"), [{ k: "no", t: L("رقم الأمر", "No"), f: r => `<code>${esc(r.no)}</code>` }, { k: "date", t: L("التاريخ", "Date") }, { k: "product", t: L("المنتج", "Product"), f: r => esc(prodName(r.product)) }, { k: "qty", t: L("الكمية", "Qty"), n: 1, d: 0 }, { k: "status", t: L("المرحلة", "Stage"), f: r => stageTag(r.status) }], last, { click: r => showOrder(r.id), short: 1, empty: L("لا توجد أوامر بعد — ابدأ بأمر إنتاج جديد", "No orders yet") });
+  mountTable($("hOrders"), [{ k: "no", t: L("رقم الأمر", "No"), f: r => `<code>${esc(r.no)}</code>` }, { k: "date", t: L("التاريخ", "Date") }, { k: "product", t: L("المنتج", "Product"), f: r => esc(prodName(r.product)) }, { k: "qty", t: L("الكمية", "Qty"), n: 1, d: 0 }, { k: "status", t: L("المرحلة", "Stage"), f: r => orderStageCell(r) }], last, { click: r => showOrder(r.id), short: 1, empty: L("لا توجد أوامر بعد — ابدأ بأمر إنتاج جديد", "No orders yet") });
   const al = [];
   low.forEach(x => al.push(`<div class="sum warn">📉 ${L("رصيد منخفض", "Low stock")}: <code>${esc(x.code)}</code> ${esc(x.name)} — ${fmt(bal.get(x.code)?.bal || 0)} / ${fmt(x.min_qty)}</div>`));
-  open.filter(o => o.status === "draft").slice(0, 5).forEach(o => al.push(`<div class="sum">📝 ${L("أمر بانتظار الاعتماد", "Order awaiting approval")}: <a href="#" data-o="${esc(o.id)}">${esc(o.no)}</a> • ${esc(prodName(o.product))}</div>`));
+  open.filter(o => o.status === "draft").slice(0, 6).forEach(o => al.push(`<div class="sum">📝 <a href="#" data-o="${esc(o.id)}">${esc(o.no)}</a> • ${esc(prodName(o.product))} — ${esc(whereNow(o))}</div>`));
   if (pend) al.push(`<div class="sum">📨 ${pend} ${L("طلب تعديل بانتظار الاعتماد", "change requests pending")}</div>`);
   if (revOpen) al.push(`<div class="sum warn">🔎 ${revOpen} ${L("ملاحظة في مراجعة البيانات تحتاج تأكيد (مثل كود الداب 121DAPJ / 111DAPJ)", "data-review notes need confirmation")} <a href="#codes/review">${L("فتح", "Open")}</a></div>`);
   $("hAlerts").innerHTML = al.join("") || `<div class="sum ok">✓ ${L("لا توجد تنبيهات", "No alerts")}</div>`;
-  $$("[data-o]", $("hAlerts")).forEach(a => a.onclick = e => { e.preventDefault(); showOrder(a.dataset.o); });
+  $$("[data-o]", m).forEach(a => a.onclick = e => { e.preventDefault(); showOrder(a.dataset.o); });
+  $$("[data-ap]", m).forEach(b => b.onclick = async () => { const o = Store.get("orders", b.dataset.ap); if (o) await approveOrder(o); });
   // الرسوم
   if (window.Chart) {
     const days = [...Array(30)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 29 + i); return `${d.getFullYear()}-${pad(d.getMonth() + 1, 2)}-${pad(d.getDate(), 2)}`; });
@@ -73,8 +92,8 @@ VIEW_FN["home"] = (m) => {
 const OF = { st: "open", q: "", from: "", to: "", grp: "" };
 VIEW_FN["prod/orders"] = (m) => {
   const O = Store.list("orders");
-  const chips = [["open", L("الجارية", "Open")], ["all", L("الكل", "All")], ...STAGES().map(s => [s[0], s[2] + " " + s[1]]), ["cancelled", L("ملغي", "Cancelled")]];
-  const cnt = k => k === "all" ? O.length : k === "open" ? O.filter(o => !["posted", "cancelled"].includes(o.status)).length : O.filter(o => o.status === k).length;
+  const chips = [["open", L("الجارية", "Open")], ["mine", "🔔 " + L("بانتظار اعتمادي", "Awaiting me")], ["all", L("الكل", "All")], ...STAGES().map(s => [s[0], s[2] + " " + s[1]]), ["cancelled", L("ملغي", "Cancelled")]];
+  const cnt = k => k === "mine" ? myPendingOrders().length : k === "all" ? O.length : k === "open" ? O.filter(o => !["posted", "cancelled"].includes(o.status)).length : O.filter(o => o.status === k).length;
   m.innerHTML = `<div class="card"><h2>🏭 ${L("أوامر الإنتاج ومراحل التنفيذ", "Production orders & stages")} <span class="act">${can("o.new") ? `<button class="btn sm green" onclick="go('prod','new')">➕ ${L("أمر جديد", "New")}</button>` : ""}${exportBar("ord")}</span></h2>
     <div class="chips" id="oChips">${chips.map(c => `<button class="chip ${OF.st === c[0] ? "on" : ""}" data-st="${c[0]}">${esc(c[1])}<span class="n">${cnt(c[0])}</span></button>`).join("")}</div>
     <div class="toolbar mt"><input type="search" class="grow" id="oQ" placeholder="${L("بحث: رقم الأمر، المنتج، الكود، الكود الإضافي، رقم التشغيلة…", "Search: order no, product, code, batch…")}" value="${esc(OF.q)}">
@@ -86,11 +105,12 @@ VIEW_FN["prod/orders"] = (m) => {
     { k: "product", t: L("كود المنتج", "Code"), f: r => `<code>${esc(r.product)}</code>` }, { k: "pname", t: L("المنتج", "Product") },
     { k: "fno", t: L("الفورمة", "Formula"), c: 1 }, { k: "batch", t: L("رقم التشغيلة", "Batch"), f: r => `<code>${esc(r.batch)}</code>` },
     { k: "qty", t: L("الكمية كجم", "Qty kg"), n: 1, d: 0, sum: 1 }, { k: "produced", t: L("المنتج الفعلي", "Produced"), n: 1, d: 0, sum: 1 },
-    { k: "status", t: L("المرحلة", "Stage"), f: r => stageTag(r.status), x: r => stageName(r.status) }, { k: "by", t: L("بواسطة", "By") }
+    { k: "status", t: L("المرحلة", "Stage"), f: r => orderStageCell(r), x: r => stageName(r.status) + (r.status === "draft" ? " — " + whereNow(r) : "") }, { k: "by", t: L("بواسطة", "By") }
   ];
   let rows = [];
   const draw = () => {
-    rows = O.filter(o => OF.st === "all" || (OF.st === "open" ? !["posted", "cancelled"].includes(o.status) : o.status === OF.st))
+    const mineIds = new Set(myPendingOrders().map(o => o.id));
+    rows = O.filter(o => OF.st === "all" || (OF.st === "mine" ? mineIds.has(o.id) : OF.st === "open" ? !["posted", "cancelled"].includes(o.status) : o.status === OF.st))
       .filter(o => (!OF.from || o.date >= OF.from) && (!OF.to || o.date <= OF.to))
       .filter(o => !OF.grp || (Store.get("products", o.product) || {}).grp === OF.grp)
       .filter(o => searchMatch(OF.q, o.no, o.product, prodName(o.product), o.batch, o.erp_no, addCodeOf(o.product)))
@@ -166,7 +186,7 @@ function drawRight() {
       <div class="row mt"><span class="sp"></span>
         <button class="btn ghost" onclick="NO=null;go('prod','orders')">${L("إلغاء", "Cancel")}</button>
         <button class="btn" id="nSave">💾 ${L("حفظ كمسودة", "Save draft")}</button>
-        ${can("o.approve") ? `<button class="btn green" id="nSaveA">✅ ${L("حفظ واعتماد", "Save & approve")}</button>` : ""}
+        ${canApprove({ status: "draft", appr: [] }) ? `<button class="btn green" id="nSaveA">✅ ${apprSteps().length ? L("حفظ واعتماد", "Save & approve") + " (" + esc(stepName(apprSteps()[0])) + ")" : L("حفظ واعتماد", "Save & approve")}</button>` : ""}
       </div></div>` : ""}`;
   $$("[data-f]", box).forEach(c => c.onclick = () => { NO.fno = +c.dataset.f; drawRight(); });
   const sync = () => { NO.date = $("nDate").value; NO.batch = $("nBatch").value.trim(); NO.notes = $("nNotes").value; };
@@ -190,8 +210,11 @@ async function saveOrder(p, f, lines, approve) {
   const batch = NO.batch || s.batch_pattern.replace("{RUN}", run).replace("{YY}", yr.slice(2)).replace("{YYYY}", yr).replace("{MM}", (NO.date || today()).slice(5, 7)).replace("{SEQ}", pad(o.seq || 1, 3)).replace("{CODE}", p.code);
   Object.assign(o, { date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, batch, notes: NO.notes || "", lines });
   if (!o.history.length) o.history.push({ st: "draft", at: nowIso(), by: me.full_name });
-  if (approve && o.status === "draft") { o.status = "approved"; o.history.push({ st: "approved", at: nowIso(), by: me.full_name }); o.approved_by = me.full_name; }
+  else if (NO.id) { if ((o.appr || []).length) o.history.push({ st: "draft", at: nowIso(), by: me.full_name, note: L("تعديل الأمر — إعادة الاعتمادات من البداية", "Edited — approvals restarted") }); o.appr = []; delete o.returned; }
+  if (approve && o.status === "draft" && canApprove(o)) applyApproval(o, "");
+  if (NO.plan_id) o.plan_id = NO.plan_id;
   await Store.put("orders", o);
+  if (o.plan_id && typeof linkPlanOrder === "function") await linkPlanOrder(o.plan_id, o.no);
   await Store.log(NO.id ? "update" : "create", "orders", o.no, `${p.code} • ${L("فورمة", "F")} ${f.fno} • ${fmt(o.qty)} ${L("كجم", "kg")}${approve ? " • " + L("معتمد", "approved") : ""}`);
   toast(L("✓ تم حفظ أمر الإنتاج", "✓ Order saved") + " " + o.no);
   NO = null; go("prod", "orders"); setTimeout(() => showOrder(o.id), 150);
@@ -204,8 +227,8 @@ function orderDocHtml(o) {
   const rows = o.lines.map(l => `<tr><td>${l.n}</td><td style="direction:ltr">${esc(l.item)}</td><td style="direction:ltr;text-align:start">${esc(l.desc)}</td><td>${esc(typName(l.typ))}</td><td style="direction:ltr;text-align:end">${fmt(l.per, 3)}</td><td style="direction:ltr;text-align:end">${fmt(l.req, 3)}</td>${showAct ? `<td style="direction:ltr;text-align:end">${l.issue ? fmt(l.actual, 3) : "—"}</td>` : ""}<td>${esc(l.unit)}</td><td>${l.issue ? esc(l.store) : "—"}</td></tr>`).join("");
   return docHtml(L("أمر إنتاج — صرف خامات حسب الفورمة المعتمدة", "Production order — material issue per approved formula"), `
     <div class="kv">
-      <div><b>${L("المنتج", "Product")}</b><span dir="ltr">${esc(o.product)}</span></div><div style="grid-column:span 2"><b>${L("الاسم", "Name")}</b><span dir="ltr">${esc(p.name || o.pname)}</span></div>
-      <div><b>${L("المجموعة", "Group")}</b>${esc(o.grp || p.grp)}</div><div><b>${L("الكود الإضافي", "Extra code")}</b>${esc(p.add_code || "")}</div><div><b>${L("التاريخ", "Date")}</b>${esc(o.date)}</div>
+      <div><b>${L("الكود الإضافي", "Extra code")}</b><b style="font-size:15px;color:#1a6f95">${esc(p.add_code || "—")}</b></div><div><b>${L("المنتج", "Product")}</b><span dir="ltr">${esc(o.product)}</span></div><div><b>${L("الاسم", "Name")}</b><span dir="ltr">${esc(p.name || o.pname)}</span></div>
+      <div><b>${L("المجموعة", "Group")}</b>${esc(o.grp || p.grp)}</div><div><b>${L("التاريخ", "Date")}</b>${esc(o.date)}</div>
       <div><b>${L("الفورمة", "Formula")}</b>${o.fno} — ${esc(o.formula_name || "")}</div><div><b>${L("كود التشغيلة", "Run code")}</b><span dir="ltr">${esc(o.run_code)}</span></div><div><b>${L("رقم التشغيلة", "Batch")}</b><span dir="ltr">${esc(o.batch)}</span></div>
       <div><b>${L("الكمية", "Qty")}</b>${fmt(o.qty)} ${L("كجم", "kg")}</div>${o.liters ? `<div><b>${L("باللتر", "Liters")}</b>${fmt(o.liters)}</div>` : ""}${o.packs ? `<div><b>${L("العبوات", "Packs")}</b>${fmt(o.packs, 1)} × ${esc(o.pack || "")}</div>` : ""}
       <div><b>${L("رقم القائمة", "List no")}</b>${esc(o.list_no || f.list_no || "")}</div><div><b>${L("مخزن الصرف", "Issue store")}</b>${esc(s.store_raw)}</div><div><b>${L("مخزن الاستلام", "Receive store")}</b>${esc(p.store || s.store_fg)}</div>
@@ -214,7 +237,9 @@ function orderDocHtml(o) {
     <h3>${L("الخامات ومواد التعبئة", "Materials & packing")}</h3>
     <table><thead><tr><th>#</th><th>${L("كود الصنف", "Item")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("النوع", "Type")}</th><th>${L("لكل 1000", "Per 1000")}</th><th>${L("المطلوب", "Required")}</th>${showAct ? `<th>${L("المنصرف فعلياً", "Issued")}</th>` : ""}<th>${L("الوحدة", "Unit")}</th><th>${L("المخزن", "Store")}</th></tr></thead><tbody>${rows}</tbody></table>
     ${o.notes ? `<h3>${L("ملاحظات", "Notes")}</h3><div style="font-size:12px">${esc(o.notes)}</div>` : ""}
-    <div class="sig"><div>${L("مسئول الإنتاج", "Production manager")}<br>${esc(o.created_by_name || "")}</div><div>${L("الاعتماد", "Approved by")}<br>${esc(o.approved_by || "")}</div><div>${L("أمين مخزن الخامات", "Raw store keeper")}</div><div>${L("أمين مخزن المنتج التام", "FG store keeper")}</div></div>`, { no: o.no, sub: o.date });
+    ${(() => { const got = o.appr || [], steps = apprSteps(); const ap = (got.length ? got.map(g => [L(g.name, g.name_en || g.name), g.by]) : steps.length ? steps.map(st => [stepName(st), ""]) : [[L("الاعتماد", "Approved by"), o.approved_by || ""]]);
+      const cells = [[L("مسئول الإنتاج", "Production manager"), o.created_by_name || ""], ...ap, [L("أمين مخزن الخامات", "Raw store keeper"), ""], [L("أمين مخزن المنتج التام", "FG store keeper"), ""]];
+      return `<div class="sig ${cells.length > 4 ? "many" : ""}">${cells.map(c => `<div>${esc(c[0])}<br>${esc(c[1])}</div>`).join("")}</div>`; })()}`, { no: o.no, sub: o.date, code: p.add_code || "" });
 }
 function showOrder(id) {
   const o = Store.get("orders", id); if (!o) return toast(L("الأمر غير موجود", "Order not found"));
@@ -229,7 +254,8 @@ function showOrder(id) {
     </div>
     <div class="row" style="margin:6px 0 10px">
       ${can2("o.new", "draft") ? `<button class="btn ghost sm" data-a="edit">✏️ ${L("تعديل", "Edit")}</button>` : ""}
-      ${can2("o.approve", "draft") ? `<button class="btn sm" data-a="approve">✅ ${L("اعتماد", "Approve")}</button>` : ""}
+      ${canApprove(o) ? `<button class="btn sm" data-a="approve">✅ ${L("اعتماد", "Approve")}${apprState(o).step ? " — " + esc(stepName(apprState(o).step)) : ""}</button>` : ""}
+      ${canApprove(o) && o.created_by !== me.email ? `<button class="btn ghost sm" data-a="return">↩️ ${L("إرجاع للتعديل", "Return for edit")}</button>` : ""}
       ${can2("o.issue", "approved") ? `<button class="btn amber sm" data-a="issue">📤 ${L("صرف الخامات", "Issue materials")}</button>` : ""}
       ${can2("o.produce", "issued") ? `<button class="btn sm" data-a="run">⚙️ ${L("بدء التشغيل", "Start run")}</button>` : ""}
       ${can2("o.produce", "issued", "running") ? `<button class="btn green sm" data-a="done">📦 ${L("تم الإنتاج والاستلام", "Finish & receive")}</button>` : ""}
@@ -251,25 +277,47 @@ function showOrder(id) {
   cols.push({ k: "unit", t: L("الوحدة", "Unit") }, { k: "store", t: L("المخزن", "Store"), c: 1, f: r => r.issue ? esc(r.store) : "—" });
   mountTable($("odLines"), cols, o.lines, { rowCls: r => r.issue ? "" : "off" });
   const file = `${o.no}_${o.product}`;
-  const waText = `${L("أمر إنتاج", "Production order")} ${o.no}\n${o.product} — ${prodName(o.product)}\n${L("فورمة", "Formula")} ${o.fno} • ${L("كود التشغيلة", "Run code")} ${o.run_code}\n${L("الكمية", "Qty")}: ${fmt(o.qty)} ${L("كجم", "kg")}\n${L("المرحلة", "Stage")}: ${stageName(o.status)}`;
+  const waTextOf = () => `${L("أمر إنتاج", "Production order")} ${o.no}\n${o.product} — ${prodName(o.product)}\n${L("فورمة", "Formula")} ${o.fno} • ${L("كود التشغيلة", "Run code")} ${o.run_code}\n${L("الكمية", "Qty")}: ${fmt(o.qty)} ${L("كجم", "kg")}\n${L("المرحلة", "Stage")}: ${stageName(o.status)}`;
   $$("[data-a]", b).forEach(btn => btn.onclick = async () => {
     const a = btn.dataset.a;
     try {
       if (a === "edit") { NO = newOrderState({ id: o.id, product: o.product, fno: o.fno, qty: o.qty, date: o.date, batch: o.batch, notes: o.notes }); closeDlg(); go("prod", "new"); }
       else if (a === "copy") { NO = newOrderState({ product: o.product, fno: o.fno, qty: o.qty, notes: o.notes }); closeDlg(); go("prod", "new"); }
-      else if (a === "approve") await setStage(o, "approved", { approved_by: me.full_name });
+      else if (a === "approve") await approveOrder(o);
+      else if (a === "return") await returnOrder(o);
       else if (a === "issue") issueDlg(o);
       else if (a === "run") await setStage(o, "running");
       else if (a === "done") doneDlg(o);
       else if (a === "post") { const n = await askText(L("رقم مستند / أمر الشغل في المتكامل (اختياري):", "ERP document / work order no (optional):"), o.erp_no || ""); if (n === null) return; await setStage(o, "posted", { erp_no: n.trim(), posted_at: nowIso() }); }
       else if (a === "cancel") { const r = await askText(L("سبب الإلغاء:", "Cancel reason:"), ""); if (r === null) return; await removeMoves(o.no); await setStage(o, "cancelled", { cancel_reason: r }); }
       else if (a === "del") { if (!await ask(L(`حذف أمر الإنتاج ${o.no} نهائياً؟ سيتم حذف حركات المخزن المرتبطة به.`, `Delete order ${o.no}? Linked stock moves will be removed.`))) return; await removeMoves(o.no); await Store.del("orders", o.id); await Store.log("delete", "orders", o.no, prodName(o.product)); closeDlg(); toast(L("تم الحذف", "Deleted")); route(true); }
-      else if (a === "pdf") savePdf(orderDocHtml(o), file);
-      else if (a === "print") printDoc(orderDocHtml(o));
+      else if (a === "pdf") savePdf(withDoc(() => orderDocHtml(o)), file);
+      else if (a === "print") printDoc(withDoc(() => orderDocHtml(o)));
       else if (a === "xlsx") exportXlsx(file, cols.filter(c => c.k !== "diff" || showAct), o.lines, `${L("أمر إنتاج", "Production order")} ${o.no} — ${o.product} ${prodName(o.product)} — ${fmt(o.qty)} ${L("كجم", "kg")}`);
-      else if (a === "wa") { const u = DB.users.find(x => x.email === me.email); sendWhatsApp(orderDocHtml(o), file, waText, u?.whatsapp || ""); }
+      else if (a === "wa") { const u = DB.users.find(x => x.email === me.email); sendWhatsApp(withDoc(() => orderDocHtml(o)), file, withDoc(waTextOf), u?.whatsapp || ""); }
     } catch (e) { console.error(e); toast("⚠ " + (e.message || e)); }
   });
+}
+async function approveOrder(o) {
+  const n = { ...Store.get("orders", o.id) };
+  if (!canApprove(n)) return toast(L("هذه المرحلة ليست مسندة إليك", "This step is not assigned to you"));
+  const a = apprState(n);
+  const note = a.steps.length > 1 ? await askText(`${L("اعتماد مرحلة", "Approve step")}: ${stepName(a.step)} — ${L("ملاحظة (اختياري):", "note (optional):")}`, "") : "";
+  if (note === null) return;
+  n.history = [...(n.history || [])];
+  const full = applyApproval(n, (note || "").trim());
+  await Store.put("orders", n);
+  await Store.log(full ? "stage" : "approve", "orders", n.no, full ? `${stageName("draft")} → ${stageName("approved")}` : `${L("اعتماد مرحلة", "Step approved")}: ${stepName(a.step)}`);
+  toast(full ? `✓ ${n.no}: ${stageName("approved")}` : `✓ ${L("تم اعتماد مرحلة", "Step approved")}: ${stepName(a.step)} — ${whereNow(n)}`, 4000);
+  route(true); showOrder(n.id);
+}
+async function returnOrder(o) {
+  const r = await askText(L("سبب الإرجاع للتعديل:", "Reason for returning:"), ""); if (r === null) return;
+  const n = { ...Store.get("orders", o.id), appr: [], returned: { by: me.full_name, reason: r.trim(), at: nowIso() } };
+  n.history = [...(n.history || []), { st: "draft", at: nowIso(), by: me.full_name, note: `↩️ ${L("إرجاع للتعديل", "Returned")}: ${r.trim()}` }];
+  await Store.put("orders", n);
+  await Store.log("reject", "orders", n.no, r.trim());
+  toast(L("تم إرجاع الأمر لمنشئه", "Returned to creator")); route(true); showOrder(n.id);
 }
 async function setStage(o, st, extra = {}, note = "") {
   const n = { ...Store.get("orders", o.id), ...extra, status: st };
@@ -361,7 +409,7 @@ function erpCard(f) {
   const fld = (t, v, y) => `<div class="ef"><b>${t}</b><span class="ev ${y ? "y" : ""}">${esc(v)}</span></div>`;
   return `<div class="erp"><div class="eh"><span>${L("بيانات التشغيلة النمطية", "Standard run data")}</span><span dir="ltr">${esc(f.product)} • F${f.fno}</span></div>
     <div class="eg">
-      ${fld(L("المنتج النهائي", "Final product"), f.product, 1)}${fld(L("الاسم", "Name"), p.name || "")}
+      ${fld(L("الكود الإضافي", "Extra code"), p.add_code || "—", 1)}${fld(L("المنتج النهائي", "Final product"), f.product, 1)}${fld(L("الاسم", "Name"), p.name || "")}
       ${fld(L("كود التشغيلة", "Run code"), r.run_code, 1)}${fld(L("رقم القائمة", "List no"), r.list_no)}
       ${fld(L("الوحدة", "Unit"), `${r.unit_code} ${r.unit_name}`)}${fld(L("كمية الإنتاج", "Run qty"), fmt(r.run_qty))}
       ${fld(L("كود الفرع", "Branch"), r.branch)}${fld(L("عدد المراحل", "Stages"), r.stages)}
@@ -390,7 +438,7 @@ VIEW_FN["prod/runs"] = (m) => {
     mountTable($("rnList"), cols, rows, { click: r => runDlg(r.f) });
   };
   $("rnQ").oninput = debounce(() => { q = $("rnQ").value.trim(); draw(); }); $("rnG").onchange = () => { g = $("rnG").value; draw(); };
-  $("rnCards").onclick = () => printDoc(erpDocHtml(rows.map(r => r.f)));
+  $("rnCards").onclick = () => printDoc(withDoc(() => erpDocHtml(rows.map(r => r.f))));
   draw();
   wireExport(m, "runs", () => ({ title: L("قائمة التشغيلات النمطية", "Standard runs list"), file: "Standard_Runs", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
@@ -400,8 +448,8 @@ function runDlg(f) {
     ${ed ? `<h3 style="color:var(--navy)">${L("تعديل بيانات التشغيلة لهذه الفورمة", "Edit run data for this formula")}</h3><div class="form f3">
       ${[["run_code", L("كود التشغيلة", "Run code")], ["list_no", L("رقم القائمة", "List no")], ["run_qty", L("كمية الإنتاج", "Run qty")], ["unit_code", L("كود الوحدة", "Unit code")], ["unit_name", L("اسم الوحدة", "Unit name")], ["stages", L("عدد المراحل", "Stages")], ["stage_code", L("كود المرحلة", "Stage code")], ["stage_name", L("اسم المرحلة", "Stage name")], ["op_code", L("كود العملية", "Op code")], ["op_name", L("اسم العملية", "Op name")]].map(([k, t]) => `<div><label>${t}</label><input data-k="${k}" value="${esc(r[k])}"></div>`).join("")}</div>` : ""}
     <div class="foot">${can("x.export") ? `<button class="btn ghost" id="rdP">🖨️ ${L("طباعة", "Print")}</button><button class="btn ghost" id="rdF">📕 PDF</button>` : ""}${ed ? `<button class="btn green" id="rdS">💾 ${L("حفظ", "Save")}</button>` : ""}</div>`, "mid");
-  if ($("rdP")) $("rdP").onclick = () => printDoc(erpDocHtml([f]));
-  if ($("rdF")) $("rdF").onclick = () => savePdf(erpDocHtml([f]), `Run_${f.product}_F${f.fno}`);
+  if ($("rdP")) $("rdP").onclick = () => printDoc(withDoc(() => erpDocHtml([f])));
+  if ($("rdF")) $("rdF").onclick = () => savePdf(withDoc(() => erpDocHtml([f])), `Run_${f.product}_F${f.fno}`);
   if ($("rdS")) $("rdS").onclick = async () => {
     const n = { ...f, lines: (f.lines || []).map(l => ({ ...l })) };
     $$("input[data-k]", b).forEach(i => n[i.dataset.k] = ["run_qty", "stages"].includes(i.dataset.k) ? num(i.value) : i.value.trim());

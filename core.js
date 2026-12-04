@@ -8,7 +8,24 @@ const sb = CLOUD ? window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_K
 const $ = id => document.getElementById(id);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 let LANG = (() => { try { return localStorage.getItem("pf-lang") || "ar"; } catch (e) { return "ar"; } })();
-const L = (ar, en) => (LANG === "en" && en != null ? en : ar);
+// DOCMODE: لغة النماذج المصدرة (both = عربي + إنجليزي، en، ar). LDICT يحفظ كل نص وترجمته لترجمة عناوين الأعمدة عند التصدير
+let DOCMODE = null;
+const LDICT = new Map();
+const L = (ar, en) => {
+  if (en == null || en === ar) return ar;
+  if (!LDICT.has(ar)) { LDICT.set(ar, [ar, en]); LDICT.set(en, [ar, en]); }
+  if (DOCMODE === "both") return BIJ(ar, en);
+  if (DOCMODE === "en") return en;
+  if (DOCMODE === "ar") return ar;
+  return LANG === "en" ? en : ar;
+};
+const docLang = () => { const v = (typeof S === "function" && Store.get("settings", "main")?.doc_lang) || "both"; return v; };
+function withDoc(fn) { const prev = DOCMODE; DOCMODE = docLang(); try { return fn(); } finally { DOCMODE = prev; } }
+// ترجمة نص جاهز (عنوان عمود مثلاً) حسب لغة النماذج
+function BI(t) { const p = LDICT.get(String(t)); const m = DOCMODE || docLang(); if (!p) return t; return m === "en" ? p[1] : m === "ar" ? p[0] : BIJ(p[0], p[1]); }
+// دمج النصين مع عزل اتجاه كل منهما حتى لا تختلط الكلمات العربية والإنجليزية
+const BIJ = (ar, en) => `\u2068${ar}\u2069 / \u2068${en}\u2069`;
+const docDir = () => (DOCMODE === "en" || (DOCMODE !== "ar" && DOCMODE !== "both" && LANG === "en")) ? "ltr" : (DOCMODE === "both" && LANG === "en" ? "ltr" : "rtl");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = v => { const n = parseFloat(String(v ?? "").replace(/,/g, "")); return isFinite(n) ? n : 0; };
 const fmt = (n, d = 0) => (n == null || n === "" || !isFinite(n)) ? "" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: 0 });
@@ -44,7 +61,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -146,18 +163,76 @@ const SET_DEFAULTS = {
   stages: 1, stage_code: "1", stage_name: "خط إنتاج الأسمدة", stage_kind: "آخر مرحلة", op_code: "1", op_name: "الأسمدة",
   branch_code: "1", branch_name: "الرياض", party_code: "1", party_name: "مخصبات زراعية", wo_code: "1", wo_name: "مميز1",
   cost_group: "1", cost_group_name: "عناصر التكلفة", cost_el: "1", cost_el_name: "أخرى", load_unit: "1", load_unit_name: "ساعة",
-  wa_phone: "", require_approval: true, low_stock_alert: true
+  wa_phone: "", require_approval: true, low_stock_alert: true, doc_lang: "both", approval_steps: [], week_start: 0
 };
 const S = () => ({ ...SET_DEFAULTS, ...(Store.get("settings", "main") || {}) });
+
+/* ---------- مراحل اعتماد أمر الإنتاج ----------
+   approval_steps في الإعدادات: [{id, name, name_en, users:[emails]}] بالترتيب.
+   الأمر يبقى «مسودة» حتى تعتمده كل المراحل بالترتيب؛ o.appr يحفظ من اعتمد كل مرحلة. */
+const apprSteps = () => (S().approval_steps || []).filter(x => x && x.name);
+const stepName = st => st ? L(st.name, st.name_en || st.name) : "";
+function apprState(o) {
+  const steps = apprSteps(), got = (o && o.appr) || [];
+  if (!steps.length || !o || o.status !== "draft") return { steps, got, idx: -1, step: null };
+  const idx = Math.min(got.length, steps.length - 1);
+  return { steps, got, idx, step: steps[idx] };
+}
+const isStepUser = (st, email) => (st.users || []).map(x => String(x).toLowerCase()).includes(String(email || "").toLowerCase());
+// هل يستطيع المستخدم الحالي اعتماد المرحلة الحالية للأمر؟
+function canApprove(o) {
+  if (!o || o.status !== "draft" || !me) return false;
+  const a = apprState(o);
+  if (!a.step) return can("o.approve");
+  if (isStepUser(a.step, me.email)) return true;
+  return isAdmin() || (!(a.step.users || []).length && can("o.approve"));
+}
+// الأوامر المتوقفة على اعتماد المستخدم الحالي (للتنبيهات)
+function myPendingOrders() {
+  if (!me) return [];
+  return Store.list("orders").filter(o => {
+    if (o.status !== "draft") return false;
+    const a = apprState(o);
+    if (!a.step) return can("o.approve");
+    if ((a.step.users || []).length) return isStepUser(a.step, me.email);
+    return isAdmin() || can("o.approve");
+  });
+}
+// الأوامر التي أنشأها المستخدم وأُرجعت له للتعديل
+const myReturnedOrders = () => me ? Store.list("orders").filter(o => o.status === "draft" && o.returned && o.created_by === me.email) : [];
+const userName = email => (DB.users.find(u => u.email.toLowerCase() === String(email).toLowerCase()) || {}).full_name || email;
+// وصف مكان الأمر الآن
+function whereNow(o) {
+  if (o.status !== "draft") return "";
+  const a = apprState(o);
+  if (o.returned) return L("مُرجع للتعديل", "Returned for edit");
+  if (!a.step) return L("بانتظار الاعتماد", "Awaiting approval");
+  const who = (a.step.users || []).map(userName).join("، ");
+  return `${L("بانتظار", "Waiting")}: ${stepName(a.step)}${who ? " (" + who + ")" : ""}`;
+}
+// تسجيل اعتماد المرحلة الحالية على نسخة من الأمر (بدون حفظ)
+function applyApproval(o, note) {
+  const a = apprState(o);
+  if (!a.step) { o.status = "approved"; o.approved_by = me.full_name; o.history.push({ st: "approved", at: nowIso(), by: me.full_name, note }); return true; }
+  o.appr = [...a.got, { step: a.step.id, name: a.step.name, name_en: a.step.name_en || "", by: me.full_name, email: me.email, at: nowIso(), note: note || "" }];
+  delete o.returned;
+  if (o.appr.length >= a.steps.length) {
+    o.status = "approved"; o.approved_by = o.appr.map(x => x.by).join(" / ");
+    o.history.push({ st: "approved", at: nowIso(), by: me.full_name, note: `${stepName(a.step)}${note ? " • " + note : ""}` });
+    return true;
+  }
+  o.history.push({ st: "draft", at: nowIso(), by: me.full_name, note: `✓ ${L("اعتماد مرحلة", "Step approved")}: ${stepName(a.step)}${note ? " • " + note : ""}` });
+  return false;
+}
 
 /* =====================================================================
    الصلاحيات
    ===================================================================== */
 let me = null;
 const PERM_TREE = () => [
-  [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
+  [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
   [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
-  [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")]]],
+  [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
 ];
 const isAdmin = () => me && me.role === "admin";
@@ -306,6 +381,7 @@ const VIEWS = () => [
   { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
+  { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
   { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
   { id: "reports", ic: "📊", t: L("مركز التقارير", "Reports"), p: "v.reports" },
   { id: "admin", ic: "🛡️", t: L("الإدارة", "Admin"), p: "_admin", subs: [["approvals", L("طلبات الاعتماد", "Approvals")], ["users", L("المستخدمون والصلاحيات", "Users & permissions")], ["settings", L("الإعدادات", "Settings")], ["log", L("سجل التعديلات", "Change log")]] }
@@ -331,6 +407,20 @@ function paintBadges() {
   const b = $$('nav.tabs button[data-v="admin"] .badge')[0]; if (b) b.textContent = pend || "";
   const open = Store.list("orders").filter(o => !["posted", "cancelled"].includes(o.status)).length;
   const b2 = $$('nav.tabs button[data-v="prod"] .badge')[0]; if (b2) b2.textContent = open || "";
+  // تنبيه الأوامر المتوقفة على اعتمادي
+  const mine = myPendingOrders(), ret = myReturnedOrders(), n = mine.length + ret.length;
+  const b3 = $$('nav.tabs button[data-v="home"] .badge')[0]; if (b3) { b3.textContent = n || ""; b3.classList.toggle("ring", n > 0); }
+  const keys = [...mine.map(o => o.id + ":" + (o.appr || []).length), ...ret.map(o => o.id + ":r")];
+  const seen = paintBadges.seen;
+  if (seen) {
+    const fresh = keys.filter(k => !seen.has(k));
+    if (fresh.length) {
+      const msg = mine.length ? `🔔 ${L("لديك", "You have")} ${mine.length} ${L("أمر إنتاج بانتظار اعتمادك", "order(s) awaiting your approval")}` : `↩️ ${L("أمر إنتاج أُرجع لك للتعديل", "An order was returned to you")}`;
+      toast(msg, 5000);
+      try { if (document.hidden && window.Notification && Notification.permission === "granted") new Notification(L(S().app_title, "Production & Stores"), { body: msg, icon: "icon.png" }); } catch (e) {}
+    }
+  } else if (n) setTimeout(() => toast(`🔔 ${L("لديك", "You have")} ${n} ${L("أمر يحتاج إجراء منك — راجع لوحة المتابعة", "order(s) need your action — see the dashboard")}`, 5000), 900);
+  paintBadges.seen = new Set(keys);
 }
 function route(keepScroll) {
   if (!me) return;
@@ -380,13 +470,18 @@ function mountTable(el, cols, rows, o = {}) {
 }
 function exportXlsx(name, cols, rows, title) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const head = cols.map(c => c.t);
-  const data = rows.map(r => cols.map(c => { const v = c.x ? c.x(r) : r[c.k]; return c.n ? round(v, c.d ?? 3) : (v ?? ""); }));
-  const aoa = title ? [[title], [`${L(S().company, S().company_en)} • ${today()}`], [], head, ...data] : [head, ...data];
-  if (cols.some(c => c.sum)) aoa.push(cols.map((c, i) => i === 0 ? L("الإجمالي", "Total") : c.sum ? round(rows.reduce((a, r) => a + num(r[c.k]), 0), 3) : ""));
+  const prev = DOCMODE; DOCMODE = docLang();
+  let aoa;
+  try {
+    const head = cols.map(c => BI(c.t));
+    const data = rows.map(r => cols.map(c => { const v = c.x ? c.x(r) : r[c.k]; return c.n ? round(v, c.d ?? 3) : (v ?? ""); }));
+    aoa = title ? [[BI(title)], [`${L(S().company, S().company_en)} • ${today()}`], [], head, ...data] : [head, ...data];
+    if (cols.some(c => c.sum)) aoa.push(cols.map((c, i) => i === 0 ? L("الإجمالي", "Total") : c.sum ? round(rows.reduce((a, r) => a + num(r[c.k]), 0), 3) : ""));
+  } finally { DOCMODE = prev; }
+  aoa = aoa.map(r => r.map(v => typeof v === "string" ? v.replace(/[\u2066-\u2069]/g, "") : v));
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws["!cols"] = cols.map(c => ({ wch: Math.max(10, Math.min(48, String(c.t).length + 4, c.w || 14)) }));
-  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: LANG !== "en" }] };
+  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: docLang() === "en" ? false : LANG !== "en" }] };
   XLSX.utils.book_append_sheet(wb, ws, "Data");
   XLSX.writeFile(wb, `${name}_${today()}.xlsx`);
   Store.log("export", "", name, "Excel");
@@ -394,8 +489,9 @@ function exportXlsx(name, cols, rows, title) {
 // مستند للطباعة / PDF
 function docHtml(title, body, meta = {}) {
   const s = S();
-  return `<div class="doc" dir="${LANG === "en" ? "ltr" : "rtl"}"><div class="dh"><img src="logo.png"><div><div class="t1">${esc(L(s.company, s.company_en))}</div><div class="t2">${esc(title)}</div></div>
-    <div class="no">${meta.no ? `<b>${esc(meta.no)}</b>` : ""}${esc(meta.sub || today())}</div></div>${body}
+  const tit = DOCMODE ? BI(title) : title;
+  return `<div class="doc" dir="${docDir()}"><div class="dh"><img src="logo.png"><div><div class="t1">${esc(L(s.company, s.company_en))}</div><div class="t2">${esc(tit)}</div></div>
+    <div class="no">${meta.code ? `<span class="acode">${esc(L("الكود الإضافي", "Extra code"))}<b>${esc(meta.code)}</b></span>` : ""}${meta.no ? `<b>${esc(meta.no)}</b>` : ""}${esc(meta.sub || today())}</div></div>${body}
     <div class="foot"><span>${esc(L(s.app_title, "Production & Stores System"))}</span><span>${L("طبع بواسطة", "Printed by")}: ${esc(me.full_name)} • ${dt(nowIso())}</span></div></div>`;
 }
 function printDoc(html) {
@@ -455,6 +551,7 @@ async function sendWhatsApp(html, name, text, phone, landscape) {
   toast(L("جارِ تجهيز الملف للإرسال…", "Preparing file…"));
   const blob = await pdfBlob(html, landscape);
   const file = new File([blob], name + ".pdf", { type: "application/pdf" });
+  text = String(text).replace(/[\u2066-\u2069]/g, "");
   Store.log("whatsapp", "", name, text.slice(0, 200));
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], text, title: name }); return; } catch (e) { if (e.name === "AbortError") return; }
@@ -469,14 +566,42 @@ function exportBar(id) {
 }
 function wireExport(root, id, getter) {
   $$(`[data-ex][data-id="${id}"]`, root).forEach(b => b.onclick = async () => {
-    const g = getter(); const html = docHtml(g.title, `${g.sub ? `<div style="font-size:12px;margin-bottom:6px;color:#56707f">${esc(g.sub)}</div>` : ""}<table><thead><tr>${g.cols.map(c => `<th>${esc(c.t)}</th>`).join("")}</tr></thead><tbody>${g.rows.map(r => `<tr>${g.cols.map(c => `<td style="${c.n ? "text-align:end;direction:ltr" : ""}">${c.n ? fmt(r[c.k], c.d ?? 2) : esc(c.x ? c.x(r) : r[c.k])}</td>`).join("")}</tr>`).join("")}${g.cols.some(c => c.sum) ? `<tr>${g.cols.map((c, i) => `<td style="font-weight:800;${c.n ? "text-align:end;direction:ltr" : ""}">${i === 0 ? L("الإجمالي", "Total") : c.sum ? fmt(g.rows.reduce((a, r) => a + num(r[c.k]), 0), c.d ?? 2) : ""}</td>`).join("")}</tr>` : ""}</tbody></table>`);
+    const g = getter(); const html = withDoc(() => docHtml(g.title, `${g.sub ? `<div style="font-size:12px;margin-bottom:6px;color:#56707f">${esc(g.sub)}</div>` : ""}<table><thead><tr>${g.cols.map(c => `<th>${esc(BI(c.t))}</th>`).join("")}</tr></thead><tbody>${g.rows.map(r => `<tr>${g.cols.map(c => `<td style="${c.n ? "text-align:end;direction:ltr" : ""}">${c.n ? fmt(r[c.k], c.d ?? 2) : esc(c.x ? c.x(r) : r[c.k])}</td>`).join("")}</tr>`).join("")}${g.cols.some(c => c.sum) ? `<tr>${g.cols.map((c, i) => `<td style="font-weight:800;${c.n ? "text-align:end;direction:ltr" : ""}">${i === 0 ? L("الإجمالي", "Total") : c.sum ? fmt(g.rows.reduce((a, r) => a + num(r[c.k]), 0), c.d ?? 2) : ""}</td>`).join("")}</tr>` : ""}</tbody></table>`));
     const ls = g.cols.length > 7;
     if (b.dataset.ex === "xlsx") exportXlsx(g.file, g.cols, g.rows, g.title);
     else if (b.dataset.ex === "pdf") savePdf(html, g.file, ls);
     else if (b.dataset.ex === "print") printDoc(html);
-    else sendWhatsApp(html, g.file, g.title + (g.sub ? "\n" + g.sub : ""), "", ls);
+    else sendWhatsApp(html, g.file, BI(g.title) + (g.sub ? "\n" + g.sub : ""), "", ls);
   });
 }
+
+/* ---------- قراءة ملفات المتكامل (CSV بفاصلة منقوطة وترميز عربي Windows-1256، أو Excel) ---------- */
+async function readErpTable(file) {
+  const buf = await file.arrayBuffer();
+  if (/\.(xlsx|xls)$/i.test(file.name)) {
+    const wb = XLSX.read(buf); return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" }).map(r => r.map(cleanCell));
+  }
+  let txt;
+  try { txt = new TextDecoder("utf-8", { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder("windows-1256").decode(buf); }
+  txt = txt.replace(/^\uFEFF/, "");
+  const lines = txt.split(/\r?\n/);
+  const sample = lines.slice(0, 15).join("\n");
+  const dl = [";", "\t", ","].map(d => [d, sample.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+  return lines.map(l => splitCsv(l, dl).map(cleanCell));
+}
+function splitCsv(line, dl) {
+  const out = []; let cur = "", q = false;
+  for (let i = 0; i < line.length; i++) { const ch = line[i]; if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; } else if (ch === dl && !q) { out.push(cur); cur = ""; } else cur += ch; }
+  out.push(cur); return out;
+}
+const cleanCell = v => String(v ?? "").trim().replace(/^'+/, "").trim();
+// إيجاد صف العناوين: أول صف يحتوي كلمات مفتاحية؛ يرجع {head, idx, body}
+function findHeader(rows, keys) {
+  for (let i = 0; i < Math.min(rows.length, 40); i++) { const r = rows[i].map(x => norm(x)); if (keys.every(k => r.some(c => c.includes(norm(k))))) return { head: rows[i], idx: i, body: rows.slice(i + 1) }; }
+  return null;
+}
+const colOf = (head, ...names) => { const h = head.map(x => norm(x)); for (const n of names) { const i = h.findIndex(c => c === norm(n)); if (i >= 0) return i; } for (const n of names) { const i = h.findIndex(c => c.includes(norm(n))); if (i >= 0) return i; } return -1; };
+function pickFile(accept) { return new Promise(ok => { const inp = document.createElement("input"); inp.type = "file"; inp.accept = accept; inp.onchange = () => ok(inp.files[0] || null); inp.click(); }); }
 
 /* =====================================================================
    حسابات مشتركة

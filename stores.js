@@ -365,7 +365,7 @@ VIEW_FN["codes/list"] = (m) => {
   let q = "", st = "", g = "";
   const A = Store.list("addcodes");
   const stats = [...new Set(A.map(a => a.status))];
-  m.innerHTML = `<div class="card"><h2>🏷️ ${L("الأكواد الإضافية وتحديد المكرر", "Additional codes & duplicates")} <span class="act">${editable() ? `<button class="btn sm green" id="acNew">➕ ${L("كود جديد", "New code")}</button>` : ""}${exportBar("ac")}</span></h2>
+  m.innerHTML = `<div class="card"><h2>🏷️ ${L("الأكواد الإضافية وتحديد المكرر", "Additional codes & duplicates")} <span class="act">${editable() ? `<button class="btn sm green" id="acNew">➕ ${L("كود جديد", "New code")}</button>` : ""}${isAdmin() || can("m.direct") ? `<button class="btn sm" id="acImp">📥 ${L("استيراد من المتكامل", "Import from ERP")}</button>` : ""}${exportBar("ac")}</span></h2>
     <div class="toolbar"><input type="search" class="grow" id="acQ" placeholder="${L("بحث بالكود الإضافي أو كود الصنف أو الاسم…", "Search…")}"><select id="acG"><option value="">${L("كل المجموعات", "All groups")}</option>${[...new Set(A.map(a => a.grp))].map(x => `<option>${esc(x)}</option>`).join("")}</select></div>
     <div class="chips">${["", ...stats].map(s => `<button class="chip ${st === s ? "on" : ""}" data-s="${esc(s)}">${esc(s || L("الكل", "All"))}<span class="n">${s ? A.filter(a => a.status === s).length : A.length}</span></button>`).join("")}</div><div id="acList" class="mt"></div></div>`;
   const cols = [{ k: "add_code", t: L("الكود الإضافي", "Extra code"), f: r => `<code>${esc(r.add_code)}</code>` }, { k: "item", t: L("كود الصنف", "Item code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم الحالي", "Current name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "grp", t: L("المجموعة", "Group"), f: r => `<span class="tag ${r.grp}">${esc(r.grp)}</span>` }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "in_prod", t: L("في الإنتاج", "In production"), c: 1, f: r => r.in_prod ? "✓" : "" }, { k: "status", t: L("الحالة", "Status"), f: r => `<span class="tag ${r.status === "سليم" ? "green" : /مكرر/.test(r.status) ? "red" : "amber"}">${esc(r.status)}</span>` }, { k: "proposed", t: L("الكود المقترح", "Proposed"), f: r => r.proposed && r.proposed !== r.add_code ? `<code>${esc(r.proposed)}</code>` : "" }, { k: "pname", t: L("الاسم المقترح", "Proposed name"), f: r => `<span dir="ltr">${esc(r.pname)}</span>` }];
@@ -377,6 +377,7 @@ VIEW_FN["codes/list"] = (m) => {
   $("acQ").oninput = debounce(() => { q = $("acQ").value.trim(); draw(); }); $("acG").onchange = () => { g = $("acG").value; draw(); };
   $$(".chip[data-s]", m).forEach(c => c.onclick = () => { st = c.dataset.s; $$(".chip[data-s]", m).forEach(x => x.classList.toggle("on", x === c)); draw(); });
   if ($("acNew")) $("acNew").onclick = () => editAddCode(null);
+  if ($("acImp")) $("acImp").onclick = () => importAddCodes();
   draw();
   wireExport(m, "ac", () => ({ title: L("الأكواد الإضافية", "Additional codes"), file: "Additional_Codes", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
@@ -402,6 +403,74 @@ function editAddCode(a0) {
       const p = Store.get("products", n.item); if (p && p.add_code !== n.add_code && (isAdmin() || can("m.direct"))) await Store.put("products", { ...p, add_code: n.add_code });
       closeDlg("dlg2"); route(true);
     }
+  };
+}
+/* ---------- استيراد الأكواد الإضافية من ملف المتكامل (بيانات الأصناف - كود إضافي) ---------- */
+const AC_OK = "سليم", AC_DUP = "كود إضافي مكرر", AC_DUPN = "اسم مكرر", AC_RANGE = "خارج نطاق الترقيم المقترح", AC_NOCODE = "منتج حالي بدون كود إضافي";
+const grpOfAdd = (code, item) => { const p = Store.get("products", item); if (p) return p.grp; const c = String(code); if (c.length !== 5) return "Other"; return { "10": "Granular", "11": "Soluble", "12": "Liquid", "13": "Intermediate", "14": "Tablets" }[c.slice(0, 2)] || "Other"; };
+// إعادة حساب حالة كل كود (مكرر / اسم مكرر / خارج النطاق / سليم)
+function acStatuses(list) {
+  const byA = new Map(), byN = new Map();
+  list.forEach(a => { if (a.add_code) byA.set(a.add_code, (byA.get(a.add_code) || 0) + 1); const n = norm(a.name); if (n) byN.set(n, (byN.get(n) || 0) + 1); });
+  list.forEach(a => {
+    if (!a.add_code) a.status = AC_NOCODE;
+    else if (byA.get(a.add_code) > 1) a.status = AC_DUP;
+    else if (byN.get(norm(a.name)) > 1) a.status = AC_DUPN;
+    else if (!/^1[0-4]\d{3}$/.test(a.add_code) && GROUPS.includes(a.grp)) a.status = AC_RANGE;
+    else a.status = AC_OK;
+  });
+  return list;
+}
+async function importAddCodes() {
+  const file = await pickFile(".csv,.txt,.xlsx,.xls"); if (!file) return;
+  let rows;
+  try { rows = await readErpTable(file); } catch (e) { return toast("⚠ " + e.message, 5000); }
+  const h = findHeader(rows, ["إضاف", "كود الصنف"]) || findHeader(rows, ["add", "item"]);
+  if (!h) return toast(L("لم أجد صف العناوين (كود صنف إضافى / اسم الصنف / كود الصنف)", "Header row not found"), 6000);
+  const iA = colOf(h.head, "كود صنف إضافى", "كود صنف اضافى", "كود إضافي", "add code"), iN = colOf(h.head, "اسم الصنف", "name"), iI = colOf(h.head, "كود الصنف", "item code"), iU = colOf(h.head, "الوحدة", "unit");
+  if (iA < 0 || iI < 0) return toast(L("الأعمدة المطلوبة غير موجودة", "Required columns missing"), 5000);
+  const old = Store.list("addcodes"), oldBy = new Map(old.map(a => [a.id, a]));
+  const inFile = [];
+  h.body.forEach(r => { const ac = cleanCell(r[iA]), it = cleanCell(r[iI]); if (!it || !/\d/.test(ac)) return; const id = `${it}|${ac}`; const o = oldBy.get(id) || {}; inFile.push({ ...o, id, item: it, add_code: ac, name: cleanCell(r[iN]) || o.name || "", unit: iU >= 0 ? cleanCell(r[iU]) : (o.unit || ""), grp: o.grp || grpOfAdd(ac, it), in_prod: !!Store.get("products", it), proposed: o.proposed || ac, pname: o.pname || "", src: "erp", erp_at: today() }); });
+  if (!inFile.length) return toast(L("لا توجد أكواد في الملف", "No codes in the file"), 5000);
+  // منتجات الموقع التي ليس لها كود في الملف
+  const itemsInFile = new Set(inFile.map(a => a.item));
+  const noCode = Store.list("products").filter(p => !itemsInFile.has(p.code)).map(p => ({ id: `${p.code}|`, item: p.code, add_code: "", name: p.name, unit: p.unit, grp: p.grp, in_prod: true, proposed: nextAddCode(p.grp), pname: p.name, src: "site" }));
+  const next = acStatuses([...inFile, ...noCode]);
+  const nextBy = new Map(next.map(a => [a.id, a]));
+  const added = next.filter(a => !oldBy.has(a.id)), removed = old.filter(a => !nextBy.has(a.id));
+  const changed = next.filter(a => { const o = oldBy.get(a.id); return o && (o.name !== a.name || o.unit !== a.unit || o.status !== a.status); });
+  const dups = next.filter(a => a.status === AC_DUP), dupN = next.filter(a => a.status === AC_DUPN);
+  const prodUpd = Store.list("products").map(p => { const m = inFile.filter(a => a.item === p.code); return m.length === 1 && m[0].add_code !== p.add_code ? { ...p, add_code: m[0].add_code, _old: p.add_code } : null; }).filter(Boolean);
+  const li = (arr, f) => arr.slice(0, 30).map(f).join("") + (arr.length > 30 ? `<div class="note">… +${arr.length - 30}</div>` : "");
+  const b = openDlg(`📥 ${L("استيراد الأكواد الإضافية من المتكامل", "Import additional codes from ERP")}`, `
+    <p class="note">${esc(file.name)} • ${L("صف العناوين", "Header row")} ${h.idx + 1}</p>
+    <div class="kpis">
+      <div class="kpi main"><div class="l">${L("أكواد في الملف", "Codes in file")}</div><div class="v">${inFile.length}</div></div>
+      <div class="kpi k4"><div class="l">${L("جديدة", "New")}</div><div class="v">${added.length}</div></div>
+      <div class="kpi k1"><div class="l">${L("تغيّر اسمها أو حالتها", "Changed")}</div><div class="v">${changed.length}</div></div>
+      <div class="kpi k3"><div class="l">${L("ستُحذف (غير موجودة في الملف)", "Removed (not in file)")}</div><div class="v">${removed.length}</div></div>
+      <div class="kpi k6"><div class="l">${L("كود إضافي مكرر", "Duplicate codes")}</div><div class="v">${dups.length}</div></div>
+      <div class="kpi k2"><div class="l">${L("منتجات يتغير كودها الإضافي", "Products code change")}</div><div class="v">${prodUpd.length}</div></div>
+    </div>
+    ${dups.length ? `<div class="sum bad mt">⚠ ${L("ما زالت هذه الأكواد مكررة في المتكامل (كود إضافي واحد على أكثر من صنف) — يجب تصحيحها هناك:", "Still duplicated in the ERP — fix there:")}${li(dups, a => `<div><code>${esc(a.add_code)}</code> → <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</div>` : `<div class="sum ok mt">✓ ${L("لا توجد أكواد إضافية مكررة", "No duplicate codes")}</div>`}
+    ${dupN.length ? `<div class="sum warn">🔁 ${L("أسماء مكررة", "Duplicate names")}: ${dupN.length}${li(dupN, a => `<div><code>${esc(a.add_code)}</code> <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</div>` : ""}
+    ${prodUpd.length ? `<div class="sum">🏷️ ${L("تحديث الكود الإضافي للمنتجات", "Product code updates")}:${li(prodUpd, p => `<div><code>${esc(p.code)}</code> ${esc(p._old || "—")} → <b>${esc(p.add_code)}</b></div>`)}</div>` : ""}
+    ${noCode.length ? `<div class="sum warn">📦 ${L("منتجات في الموقع ليس لها كود إضافي في الملف", "Site products without a code in the file")}: ${li(noCode, a => `<div><code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span> — ${L("مقترح", "proposed")} <b>${esc(a.proposed)}</b></div>`)}</div>` : ""}
+    ${added.length ? `<details><summary style="cursor:pointer">➕ ${L("الأكواد الجديدة", "New codes")} (${added.length})</summary>${li(added, a => `<div><code>${esc(a.add_code)}</code> <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</details>` : ""}
+    ${removed.length ? `<details><summary style="cursor:pointer">➖ ${L("ستُحذف من القائمة", "Will be removed")} (${removed.length})</summary>${li(removed, a => `<div><code>${esc(a.add_code || "—")}</code> <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</details>` : ""}
+    <label class="mt" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="aiDel" checked> ${L("حذف الأكواد غير الموجودة في الملف (الملف هو المرجع)", "Remove codes not in the file (file is the reference)")}</label>
+    <div class="foot"><button class="btn ghost" onclick="closeDlg('dlg2')">${L("إلغاء", "Cancel")}</button><button class="btn green" id="aiGo">📥 ${L("تأكيد الاستيراد", "Confirm import")}</button></div>`, "mid", "dlg2");
+  $("aiGo").onclick = async () => {
+    $("aiGo").disabled = true;
+    try {
+      const del = $("aiDel").checked;
+      await Store.putMany("addcodes", next);
+      if (del && removed.length) await Store.delMany("addcodes", removed.map(a => a.id));
+      for (const p of prodUpd) { const { _old, ...q } = p; await Store.put("products", q); }
+      await Store.log("import", "addcodes", file.name, `${inFile.length} ${L("كود", "codes")} • ${L("جديد", "new")} ${added.length} • ${L("محذوف", "removed")} ${del ? removed.length : 0} • ${L("مكرر", "dup")} ${dups.length}`);
+      closeDlg("dlg2"); toast(L("✓ تم تحديث الأكواد الإضافية من المتكامل", "✓ Additional codes updated"), 4000); route(true);
+    } catch (e) { $("aiGo").disabled = false; toast("⚠ " + (e.message || e), 5000); }
   };
 }
 function nextAddCodeRange(g) { const base = { Intermediate: 13000, Tablets: 14000, Other: 19000 }[g] || 19000; const used = new Set(Store.list("addcodes").map(a => a.add_code).concat(Store.list("products").map(p => p.add_code))); for (let n = base + 1; n < base + 1000; n++) if (!used.has(String(n))) return String(n); return ""; }
