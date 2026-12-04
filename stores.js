@@ -374,25 +374,39 @@ function editMaterial(code) {
 
 /* ============================ الأكواد الإضافية ============================ */
 const SCHEME = () => [["10001–10999", "Granular", L("محبب", "Granular")], ["11001–11999", "Soluble", L("ذائب", "Soluble")], ["12001–12999", "Liquid", L("سائل", "Liquid")], ["13001–13999", "Intermediate", L("منتجات وسيطة (خام مصنع)", "Intermediate")], ["14001–14999", "Tablets", L("أقراص", "Tablets")], ["19001–19999", "Other", L("أخرى", "Other")]];
+// «تمت المعالجة»: الحالة تصبح سليم ونحتفظ بالملاحظة الأصلية في resolved_from حتى لا تظهر مرة أخرى
+const acCanResolve = () => isAdmin() || can("m.direct");
+async function acResolve(list) {
+  list = list.filter(r => r.status !== AC_OK); if (!list.length) return;
+  const at = nowIso();
+  await Store.putMany("addcodes", list.map(r => ({ ...r, resolved_from: r.status, status: AC_OK, resolved_by: me.full_name, resolved_at: at })));
+  await Store.log("review", "addcodes", list.map(r => r.add_code).join(", ").slice(0, 200), `${L("تمت المعالجة", "Resolved")}: ${list[0].status} (${list.length})`);
+  toast(`✓ ${L("تمت المعالجة", "Resolved")} (${list.length})`); route(true);
+}
 VIEW_FN["codes/list"] = (m) => {
   let q = "", st = "", g = "";
   const A = Store.list("addcodes");
   const stats = [...new Set(A.map(a => a.status))];
   m.innerHTML = `<div class="card"><h2>🏷️ ${L("الأكواد الإضافية وتحديد المكرر", "Additional codes & duplicates")} <span class="act">${editable() ? `<button class="btn sm green" id="acNew">➕ ${L("كود جديد", "New code")}</button>` : ""}${isAdmin() || can("m.direct") ? `<button class="btn sm" id="acImp">📥 ${L("استيراد من المتكامل", "Import from ERP")}</button>` : ""}${exportBar("ac")}</span></h2>
     <div class="toolbar"><input type="search" class="grow" id="acQ" placeholder="${L("بحث بالكود الإضافي أو كود الصنف أو الاسم…", "Search…")}"><select id="acG"><option value="">${L("كل المجموعات", "All groups")}</option>${[...new Set(A.map(a => a.grp))].map(x => `<option>${esc(x)}</option>`).join("")}</select></div>
-    <div class="chips">${["", ...stats].map(s => `<button class="chip ${st === s ? "on" : ""}" data-s="${esc(s)}">${esc(s || L("الكل", "All"))}<span class="n">${s ? A.filter(a => a.status === s).length : A.length}</span></button>`).join("")}</div><div id="acList" class="mt"></div></div>`;
-  const cols = [{ k: "add_code", t: L("الكود الإضافي", "Extra code"), f: r => `<code>${esc(r.add_code)}</code>` }, { k: "item", t: L("كود الصنف", "Item code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم الحالي", "Current name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "grp", t: L("المجموعة", "Group"), f: r => `<span class="tag ${r.grp}">${esc(r.grp)}</span>` }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "in_prod", t: L("في الإنتاج", "In production"), c: 1, f: r => r.in_prod ? "✓" : "" }, { k: "status", t: L("الحالة", "Status"), f: r => `<span class="tag ${r.status === "سليم" ? "green" : /مكرر/.test(r.status) ? "red" : "amber"}">${esc(r.status)}</span>` }, { k: "proposed", t: L("الكود المقترح", "Proposed"), f: r => r.proposed && r.proposed !== r.add_code ? `<code>${esc(r.proposed)}</code>` : "" }, { k: "pname", t: L("الاسم المقترح", "Proposed name"), f: r => `<span dir="ltr">${esc(r.pname)}</span>` }];
+    <div class="chips">${["", ...stats].map(s => `<button class="chip ${st === s ? "on" : ""}" data-s="${esc(s)}">${esc(s || L("الكل", "All"))}<span class="n">${s ? A.filter(a => a.status === s).length : A.length}</span></button>`).join("")}${A.some(a => a.resolved_from) ? `<button class="chip" data-s="__done">✔️ ${L("تمت معالجتها", "Resolved")}<span class="n">${A.filter(a => a.resolved_from).length}</span></button>` : ""}</div>
+    ${acCanResolve() ? `<div class="row mt" id="acBulk" style="display:none"><span class="note">${L("بعد مراجعة الملاحظة وتعديلها اضغط ✓ بجانب السطر أو:", "After fixing a note press ✓ on its row, or:")}</span><button class="btn sm green" id="acDoneAll">✓ ${L("تمييز كل الظاهر كتمت معالجته", "Mark all shown as resolved")}</button></div>` : ""}<div id="acList" class="mt"></div></div>`;
+  const cols = [{ k: "add_code", t: L("الكود الإضافي", "Extra code"), f: r => `<code>${esc(r.add_code)}</code>` }, { k: "item", t: L("كود الصنف", "Item code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم الحالي", "Current name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "grp", t: L("المجموعة", "Group"), f: r => `<span class="tag ${r.grp}">${esc(r.grp)}</span>` }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "in_prod", t: L("في الإنتاج", "In production"), c: 1, f: r => r.in_prod ? "✓" : "" }, { k: "status", t: L("الحالة", "Status"), f: r => `<span class="tag ${r.status === "سليم" ? "green" : /مكرر/.test(r.status) ? "red" : "amber"}">${esc(r.status)}</span>` }, { k: "proposed", t: L("الكود المقترح", "Proposed"), f: r => r.proposed && r.proposed !== r.add_code ? `<code>${esc(r.proposed)}</code>` : "" }, { k: "pname", t: L("الاسم المقترح", "Proposed name"), f: r => `<span dir="ltr">${esc(r.pname)}</span>` }, { k: "act", t: "", noX: 1, f: r => r.resolved_from ? `<small class="note" title="${esc(r.resolved_from)}">✔️ ${esc(r.resolved_by || "")}</small>${acCanResolve() ? ` <button class="btn xs ghost" data-undo="${esc(r.id)}" title="${L("إرجاع الملاحظة", "Undo")}">↺</button>` : ""}` : r.status !== AC_OK && acCanResolve() ? `<button class="btn xs green" data-ok="${esc(r.id)}" title="${L("تمت المعالجة — لا تظهر مرة أخرى", "Resolved — hide")}">✓ ${L("تمت المعالجة", "Resolved")}</button>` : "" }];
   let rows = [];
   const draw = () => {
-    rows = A.filter(a => (!st || a.status === st) && (!g || a.grp === g) && searchMatch(q, a.add_code, a.item, a.name, a.pname)).sort((a, b) => String(a.add_code).localeCompare(String(b.add_code)));
+    rows = A.filter(a => (!st || (st === "__done" ? a.resolved_from : a.status === st)) && (!g || a.grp === g) && searchMatch(q, a.add_code, a.item, a.name, a.pname)).sort((a, b) => String(a.add_code).localeCompare(String(b.add_code)));
     mountTable($("acList"), cols, rows, { click: r => editable() ? editAddCode(r) : null, rowCls: r => /مكرر/.test(r.status) ? "bad" : r.status !== "سليم" ? "warn" : "" });
+    if ($("acBulk")) $("acBulk").style.display = st && st !== AC_OK && st !== "__done" && rows.length ? "" : "none";
+    $$("[data-ok]", $("acList")).forEach(b => b.onclick = async e => { e.stopPropagation(); await acResolve(rows.filter(r => r.id === b.dataset.ok)); });
+    $$("[data-undo]", $("acList")).forEach(b => b.onclick = async e => { e.stopPropagation(); const r = rows.find(x => x.id === b.dataset.undo); await Store.put("addcodes", { ...r, status: r.resolved_from, resolved_from: null, resolved_by: null, resolved_at: null }); await Store.log("review", "addcodes", r.add_code, `${L("إلغاء المعالجة", "Unresolved")}: ${r.resolved_from}`); route(true); });
   };
   $("acQ").oninput = debounce(() => { q = $("acQ").value.trim(); draw(); }); $("acG").onchange = () => { g = $("acG").value; draw(); };
   $$(".chip[data-s]", m).forEach(c => c.onclick = () => { st = c.dataset.s; $$(".chip[data-s]", m).forEach(x => x.classList.toggle("on", x === c)); draw(); });
   if ($("acNew")) $("acNew").onclick = () => editAddCode(null);
   if ($("acImp")) $("acImp").onclick = () => importAddCodes();
+  if ($("acDoneAll")) $("acDoneAll").onclick = async () => { if (await ask(L(`تمييز ${rows.length} سطر كتمت معالجته؟ لن تظهر في هذه الملاحظة مرة أخرى.`, `Mark ${rows.length} rows as resolved?`))) await acResolve(rows); };
   draw();
-  wireExport(m, "ac", () => ({ title: L("الأكواد الإضافية", "Additional codes"), file: "Additional_Codes", cols: cols.map(c => ({ ...c, f: null })), rows }));
+  wireExport(m, "ac", () => ({ title: L("الأكواد الإضافية", "Additional codes"), file: "Additional_Codes", cols: cols.filter(c => !c.noX).map(c => ({ ...c, f: null })), rows }));
 };
 function editAddCode(a0) {
   const a = a0 ? { ...a0 } : { add_code: "", item: "", name: "", grp: "Granular", unit: "طن", in_prod: false, status: "سليم", proposed: "", pname: "" };
@@ -431,6 +445,7 @@ function acStatuses(list) {
     else if (byN.get(norm(a.name)) > 1) a.status = AC_DUPN;
     else if (!/^1[0-4]\d{3}$/.test(a.add_code) && GROUPS.includes(a.grp)) a.status = AC_RANGE;
     else a.status = AC_OK;
+    if (a.resolved_from && a.status === a.resolved_from) a.status = AC_OK; // ملاحظة سبق تمييزها كمعالجة
   });
   return list;
 }

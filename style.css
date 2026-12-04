@@ -359,3 +359,27 @@ input[type=date]::-webkit-datetime-edit-day-field, input[type=date]::-webkit-dat
 .ipk-i small { color: var(--muted); } .ipk-a { color: #a37400; font-weight: 700; font-size: .85em; } .ipk-e { padding: 8px 10px; color: var(--muted); }
 .ipk-in { width: 100%; max-width: 520px; }
 .fcmp b.best { color: var(--green); } .fcmp .worst { color: var(--red); }
+input.dt-empty { direction: rtl; text-align: right; color: var(--muted); cursor: pointer; }
+:root[dir="ltr"] input.dt-empty { direction: ltr; text-align: left; }
+
+/* عرض الشاشة: استخدام عرض الشاشة كاملاً وتقليل الحاجة لشريط السحب */
+main { max-width: 1880px; }
+.tw { max-height: none; overflow-x: auto; overflow-y: visible; }
+.tw.short { max-height: 420px; overflow-y: auto; }
+th { white-space: normal; line-height: 1.25; vertical-align: bottom; padding: 7px 5px; font-size: .86rem; }
+td { padding: 6px 5px; }
+table { font-size: .88rem; }
+td code, .code { font-size: .8rem; padding: 1px 4px; }
+@media (min-width: 1500px) { table { font-size: .9rem; } }
+
+/* خطة العمل: صفوف */
+.pw-rows tr.pw-dh td { background: #eaf4f3; color: var(--navy-dark); font-size: .95rem; position: sticky; top: 0; }
+.pw-rows tr.pw-dh.today td { background: #d9f2ec; border-inline-start: 4px solid var(--green, #2e7d32); }
+:root[data-theme="dark"] .pw-rows tr.pw-dh td { background: #1a2b36; }
+.pw-rows tr.st-done td { opacity: .75; } .pw-rows tr.st-cancelled td { text-decoration: line-through; opacity: .5; }
+
+/* التوقيعات */
+.sig .sg-img { display: block; margin: 4px auto 0; max-height: 46px; max-width: 150px; }
+.sig .sg-nm { color: #1C5596; font-weight: 700; }
+.sg-pad { border: 2px dashed var(--line); border-radius: 12px; background: #fff; touch-action: none; cursor: crosshair; width: 100%; max-width: 520px; height: 180px; display: block; }
+.sg-prev { max-height: 80px; max-width: 260px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: #fff; }

@@ -22,10 +22,10 @@ function planActual(it) {
   return { actual: done ? num(o.produced ?? o.qty) : 0, st, o };
 }
 const plRows = (from, to) => Store.list("plans").filter(p => p.date >= from && p.date <= to).map(p => { const a = planActual(p); return { ...p, actual: a.actual, st: a.st, pname: p.kind === "prod" ? prodName(p.product) : "", who: p.assignee ? userName(p.assignee) : "", grp: (Store.get("products", p.product) || {}).grp || "" }; });
-const PW = { wk: null, q: "", who: "" };
+const PW = { wk: null, q: "", who: "", view: "rows" };
 
 VIEW_FN["work/week"] = (m) => {
-  if (!PW.wk) PW.wk = weekStartOf(today());
+  if (!PW.wk) { PW.wk = weekStartOf(today()); try { PW.view = localStorage.getItem("pf-pw-view") || "rows"; } catch (e) {} }
   const from = PW.wk, to = addDays(from, 6), days = [...Array(7)].map((_, i) => addDays(from, i));
   const all = plRows(from, to).filter(r => (!PW.who || r.assignee === PW.who) && searchMatch(PW.q, r.title, r.product, r.pname, r.order_no, r.who));
   const prod = all.filter(r => r.kind === "prod" && r.st !== "cancelled"), tasks = all.filter(r => r.kind === "task" && r.st !== "cancelled");
@@ -42,13 +42,20 @@ VIEW_FN["work/week"] = (m) => {
       <div class="kpi k5"><div class="l">${L("مهام الفريق", "Team tasks")}</div><div class="v">${tDone} / ${tasks.length}</div><div class="s">${L("منجزة", "done")}</div></div>
       <div class="kpi k3"><div class="l">${L("متأخرة", "Overdue")}</div><div class="v">${late.length}</div><div class="s">${L("لم تنجز في موعدها", "past due")}</div></div>
     </div>
-    <div class="pw-grid mt">${days.map(d => {
+    <div class="row mt"><span class="note">${L("طريقة العرض", "View")}:</span><div class="chips">${[["rows", "☰ " + L("صفوف تفصيلية", "Detailed rows")], ["grid", "▦ " + L("بطاقات الأيام", "Day cards")]].map(([k, v]) => `<button class="chip ${PW.view === k ? "on" : ""}" data-v="${k}">${esc(v)}</button>`).join("")}</div></div>
+    ${PW.view === "grid" ? `<div class="pw-grid mt">${days.map(d => {
       const its = all.filter(r => r.date === d).sort((a, b) => (a.kind > b.kind ? 1 : -1) || String(a.line || "").localeCompare(String(b.line || "")));
       const kg = its.filter(r => r.kind === "prod" && r.st !== "cancelled").reduce((a, r) => a + num(r.qty), 0);
       return `<div class="pw-day ${d === today() ? "today" : ""}"><div class="pw-h"><b>${esc(dayName(d))}</b><small>${esc(d.slice(5))}</small>${kg ? `<span class="tag teal">${fmt(kg)} ${L("كجم", "kg")}</span>` : ""}${canPlan() ? `<button class="btn xs ghost" data-add="${d}">＋</button>` : ""}</div>
         ${its.map(r => `<div class="pw-it ${r.kind} st-${r.st}" data-it="${esc(r.id)}">${r.kind === "prod" ? `<div><code>${esc(r.product)}</code> ${L("ف", "F")}${r.fno || ""}</div><div class="nm" dir="ltr">${esc(r.pname)}</div><div><b>${fmt(r.qty)}</b> ${L("كجم", "kg")}${r.actual ? ` • ✓ ${fmt(r.actual)}` : ""}${r.order_no ? ` • <code>${esc(r.order_no)}</code>` : ""}</div>` : `<div class="nm">📌 ${esc(r.title)}</div>`}
           <div class="ft">${plStTag(r.st)}${r.who ? `<small>👤 ${esc(r.who)}</small>` : ""}${r.line ? `<small>🏭 ${esc(r.line)}</small>` : ""}</div></div>`).join("") || `<div class="note pw-empty">—</div>`}
-      </div>`; }).join("")}</div></div>`;
+      </div>`; }).join("")}</div>` : `<div class="tw mt pw-rows"><table><thead><tr><th>${L("النوع", "Type")}</th><th>${L("الكود", "Code")}</th><th>${L("المنتج / المهمة", "Product / task")}</th><th class="c">${L("الفورمة", "F")}</th><th class="n">${L("المخطط كجم", "Planned kg")}</th><th class="n">${L("الفعلي كجم", "Actual kg")}</th><th class="n">${L("الإنجاز", "Done")}</th><th>${L("أمر الإنتاج", "Order")}</th><th>${L("المسئول", "Owner")}</th><th>${L("الخط", "Line")}</th><th>${L("الحالة", "Status")}</th><th>${L("ملاحظات", "Notes")}</th></tr></thead><tbody>
+      ${days.map(d => {
+        const its = all.filter(r => r.date === d).sort((a, b) => (a.kind > b.kind ? 1 : -1) || String(a.line || "").localeCompare(String(b.line || "")));
+        const pr = its.filter(r => r.kind === "prod" && r.st !== "cancelled"), kg = pr.reduce((a, r) => a + num(r.qty), 0), ak = pr.reduce((a, r) => a + r.actual, 0);
+        return `<tr class="h pw-dh ${d === today() ? "today" : ""}"><td colspan="12"><b>${esc(dayName(d))}</b> <small>${esc(d)}</small>${kg ? ` <span class="tag teal">${fmt(kg)} ${L("كجم", "kg")}</span>` : ""}${ak ? ` <span class="tag green">✓ ${fmt(ak)}</span>` : ""} <small class="note">${its.length} ${L("بند", "items")}</small>${canPlan() ? ` <button class="btn xs ghost" data-add="${d}">＋ ${L("إضافة", "Add")}</button>` : ""}</td></tr>` +
+          (its.map(r => `<tr class="click st-${r.st}" data-it="${esc(r.id)}"><td>${r.kind === "prod" ? "🏭 " + esc(PL_KIND().prod) : "📌 " + esc(PL_KIND().task)}</td><td>${r.kind === "prod" ? `<code>${esc(r.product)}</code>` : ""}</td><td>${r.kind === "prod" ? `<span dir="ltr">${esc(r.pname)}</span>` : esc(r.title)}</td><td class="c">${r.kind === "prod" ? esc(r.fno || "") : ""}</td><td class="n">${r.kind === "prod" ? fmt(r.qty) : ""}</td><td class="n">${r.actual ? fmt(r.actual) : ""}</td><td class="n">${r.kind === "prod" && num(r.qty) ? fmt(r.actual / num(r.qty) * 100) + "%" : ""}</td><td>${r.order_no ? `<code>${esc(r.order_no)}</code>` : ""}</td><td>${esc(r.who)}</td><td>${esc(r.line || "")}</td><td>${plStTag(r.st)}</td><td><small>${esc(r.notes || "")}</small></td></tr>`).join("") || `<tr><td colspan="12" class="note">—</td></tr>`);
+      }).join("")}</tbody></table></div>`}</div>`;
   const rowsX = all.sort((a, b) => a.date.localeCompare(b.date));
   const cols = [C("date", L("التاريخ", "Date")), C("day", L("اليوم", "Day"), { x: r => dayName(r.date) }), C("kind", L("النوع", "Type"), { x: r => PL_KIND()[r.kind] }), C("product", L("الكود", "Code")), C("pname", L("المنتج / المهمة", "Product / task"), { x: r => r.kind === "prod" ? r.pname : r.title }), C("qty", L("المخطط كجم", "Planned kg"), { n: 1, d: 0, sum: 1 }), C("actual", L("الفعلي كجم", "Actual kg"), { n: 1, d: 0, sum: 1 }), C("order_no", L("أمر الإنتاج", "Order")), C("who", L("المسئول", "Owner")), C("line", L("الخط / المكان", "Line")), C("st", L("الحالة", "Status"), { x: r => plStName(r.st) }), C("notes", L("ملاحظات", "Notes"))];
   wireExport(m, "pw", () => ({ title: L("جدول الإنتاج الأسبوعي وخطة العمل", "Weekly production schedule & work plan"), sub: `${from} → ${to}`, file: `Work_Plan_${from}`, cols, rows: rowsX }));
@@ -66,6 +73,7 @@ VIEW_FN["work/week"] = (m) => {
     await Store.log("create", "plans", from, `${L("نسخ خطة الأسبوع السابق", "Copied last week")} (${prev.length})`); route(true);
   };
   $$("[data-add]", m).forEach(b => b.onclick = e => { e.stopPropagation(); editPlan(null, b.dataset.add); });
+  $$("[data-v]", m).forEach(c => c.onclick = () => { PW.view = c.dataset.v; try { localStorage.setItem("pf-pw-view", PW.view); } catch (e) {} route(true); });
   $$("[data-it]", m).forEach(el => el.onclick = () => editPlan(el.dataset.it));
 };
 

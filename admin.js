@@ -196,13 +196,14 @@ function editUser(u0) {
     </div>
     <div id="euPerms" class="mt"><div class="row"><b>${L("الصلاحيات", "Permissions")}</b><span class="sp"></span><button class="btn xs ghost" id="euAll">${L("تحديد الكل", "All")}</button><button class="btn xs ghost" id="euNone">${L("إلغاء الكل", "None")}</button></div>
       <div class="pm-tree mt">${tree.map(([g, items], gi) => `<div class="pm-g"><label class="h"><input type="checkbox" data-g="${gi}"> ${esc(g)}</label>${items.map(([k, t]) => `<label><input type="checkbox" data-p="${k}" data-gi="${gi}" ${u.perms.includes(k) ? "checked" : ""}> ${esc(t)}</label>`).join("")}</div>`).join("")}</div></div>
-    <div class="foot">${u0 && u0.email !== me.email ? `<button class="btn red" id="euD">🗑️ ${L("حذف", "Delete")}</button><span class="sp"></span>` : ""}<button class="btn ghost" onclick="closeDlg()">${L("إلغاء", "Cancel")}</button><button class="btn green" id="euS">💾 ${L("حفظ", "Save")}</button></div>`, "mid");
+    <div class="foot">${u0 && u0.email !== me.email ? `<button class="btn red" id="euD">🗑️ ${L("حذف", "Delete")}</button><span class="sp"></span>` : ""}${u0 ? `<button class="btn ghost" id="euSig">✍️ ${sigOf(u0.email) ? L("تعديل التوقيع", "Edit signature") : L("إضافة توقيع", "Add signature")}</button>` : ""}<button class="btn ghost" onclick="closeDlg()">${L("إلغاء", "Cancel")}</button><button class="btn green" id="euS">💾 ${L("حفظ", "Save")}</button></div>`, "mid");
   const sync = () => { $("euPerms").style.display = $("euR").value === "admin" ? "none" : ""; tree.forEach((_, gi) => { const all = $$(`[data-gi="${gi}"]`, b); $$(`[data-g="${gi}"]`, b)[0].checked = all.every(c => c.checked); }); };
   $("euR").onchange = sync; $$("[data-p]", b).forEach(c => c.onchange = sync);
   $$("[data-g]", b).forEach(c => c.onchange = () => { $$(`[data-gi="${c.dataset.g}"]`, b).forEach(x => x.checked = c.checked); });
   $("euAll").onclick = () => { $$("[data-p],[data-g]", b).forEach(c => c.checked = true); }; $("euNone").onclick = () => { $$("[data-p],[data-g]", b).forEach(c => c.checked = false); };
   sync();
   if ($("euD")) $("euD").onclick = async () => { if (!await ask(L("حذف المستخدم؟", "Delete user?"))) return; await Store.delUser(u.email); await Store.log("delete", "users", u.email, u.full_name); closeDlg(); route(true); };
+  if ($("euSig")) $("euSig").onclick = () => editSignature(u0.email, u0.full_name);
   $("euS").onclick = async () => {
     const n = { ...u, full_name: $("euN").value.trim(), email: (u0 ? u.email : $("euE").value.trim().toLowerCase()), role: $("euR").value, active: $("euA").value === "1", whatsapp: $("euW").value.trim(), perms: $$("[data-p]:checked", b).map(c => c.dataset.p) };
     if (!n.email || !n.full_name) return toast(L("أدخل الاسم والبريد", "Enter name and email"));
@@ -285,7 +286,7 @@ VIEW_FN["admin/settings"] = (m) => {
 VIEW_FN["admin/log"] = async (m) => {
   m.innerHTML = `<div class="card"><h2>📜 ${L("سجل التعديلات — من عدّل ماذا ومتى ومن أي جهاز", "Change log — who, what, when, which device")} ${exportBar("log")}</h2><div class="toolbar"><input type="search" class="grow" id="lgQ" placeholder="${L("بحث…", "Search…")}"><select id="lgA"><option value="">${L("كل الإجراءات", "All actions")}</option></select></div><div id="lgList"><div class="loading"><span class="spin"></span></div></div></div>`;
   let all = [];
-  try { all = await Store.audit(2000); } catch (e) { $("lgList").innerHTML = `<div class="sum bad">${esc(e.message)}</div>`; return; }
+  try { all = (await Store.audit(2000)).filter(a => a.action !== "login"); } catch (e) { $("lgList").innerHTML = `<div class="sum bad">${esc(e.message)}</div>`; return; }
   const AN = { login: L("دخول", "Sign in"), create: L("إضافة", "Create"), update: L("تعديل", "Update"), delete: L("حذف", "Delete"), stage: L("مرحلة", "Stage"), request: L("طلب اعتماد", "Request"), approve: L("اعتماد", "Approve"), reject: L("رفض", "Reject"), export: L("تصدير", "Export"), whatsapp: L("واتساب", "WhatsApp"), seed: L("تحميل بيانات", "Seed"), import: L("استيراد", "Import"), review: L("مراجعة", "Review"), backup: L("نسخ احتياطي", "Backup"), restore: L("استعادة", "Restore") };
   $("lgA").innerHTML += [...new Set(all.map(a => a.action))].map(a => `<option value="${esc(a)}">${esc(AN[a] || a)}</option>`).join("");
   const cols = [{ k: "at", t: L("الوقت", "Time"), f: r => dt(r.at), x: r => dt(r.at) }, { k: "by_name", t: L("المستخدم", "User") }, { k: "dev", t: L("الجهاز", "Device") }, { k: "action", t: L("الإجراء", "Action"), f: r => `<span class="tag ${r.action === "delete" || r.action === "reject" ? "red" : r.action === "approve" ? "green" : ""}">${esc(AN[r.action] || r.action)}</span>`, x: r => AN[r.action] || r.action }, { k: "tbl", t: L("الجدول", "Table") }, { k: "key", t: L("المفتاح", "Key"), f: r => `<code>${esc(r.key)}</code>` }, { k: "text", t: L("التفاصيل", "Details") }];

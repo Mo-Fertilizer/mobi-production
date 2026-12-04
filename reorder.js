@@ -196,7 +196,7 @@ function prDocHtml(p) {
     <table><thead><tr><th>#</th><th>${L("كود الصنف", "Item")}</th><th>${L("الكود الإضافي", "Extra code")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("الرصيد الحالي", "On hand")}</th><th>${L("الحد الأدنى", "Minimum")}</th><th>${L("الكمية المطلوبة", "Qty requested")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("ملاحظة", "Note")}</th></tr></thead>
     <tbody>${p.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="direction:ltr">${esc(l.item)}</td><td>${esc(addCodeOf(l.item))}</td><td style="direction:ltr;text-align:start">${esc(l.name)}</td><td style="direction:ltr;text-align:end">${fmt(l.bal, 2)}</td><td style="direction:ltr;text-align:end">${fmt(l.min, 2)}</td><td style="direction:ltr;text-align:end;font-weight:800">${fmt(l.qty, 2)}</td><td>${esc(l.unit)}</td><td>${esc(l.note || "")}</td></tr>`).join("")}</tbody></table>
     ${p.notes ? `<h3>${L("ملاحظات", "Notes")}</h3><div style="font-size:12px">${esc(p.notes)}</div>` : ""}
-    <div class="sig"><div>${L("مقدم الطلب", "Requested by")}<br>${esc(p.created_by_name || "")}</div><div>${L("مدير الإنتاج", "Production manager")}</div><div>${L("الاعتماد", "Approved by")}<br>${esc(p.approved_by || "")}</div><div>${L("المشتريات", "Purchasing")}</div></div>`, { no: p.no, sub: p.date });
+    <div class="sig">${sigCell(L("مقدم الطلب", "Requested by"), p.created_by_name || "", p.created_by)}<div>${L("مدير الإنتاج", "Production manager")}</div>${p.approved_by ? sigCell(L("الاعتماد", "Approved by"), p.approved_by, emailByName(p.approved_by)) : `<div>${L("الاعتماد", "Approved by")}</div>`}<div>${L("المشتريات", "Purchasing")}</div></div>`, { no: p.no, sub: p.date });
 }
 function showPR(id) {
   const p = Store.get("purchase", id); if (!p) return;

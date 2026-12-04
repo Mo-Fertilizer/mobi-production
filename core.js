@@ -61,7 +61,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices", "signatures"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -310,7 +310,7 @@ async function afterAuth(localEmail) {
   $("login").classList.add("hidden"); $("app").classList.remove("hidden"); endBoot();
   if (CLOUD) startRealtime();
   else window.addEventListener("storage", e => { if (e.key === LKEY) { Local.load().then(() => liveRefresh()); } });
-  Store.log("login", "", "", L("تسجيل دخول", "Sign in"));
+  // تسجيل الدخول لم يعد يُكتب في سجل التعديلات (طلب المدير)
   paintShell();
   if (!Store.list("products").length && isAdmin()) setTimeout(offerSeed, 300);
   route();
@@ -396,7 +396,8 @@ function paintShell() {
   document.title = L(s.app_title, "Production & Stores");
   $("hTitle").textContent = L(s.app_title, "Production & Stores System");
   $("hSub").textContent = L(s.company, s.company_en);
-  $("who").textContent = "• " + me.full_name + (isAdmin() ? L(" (مدير)", " (admin)") : "");
+  $("who").textContent = "• " + me.full_name + (isAdmin() ? L(" (مدير)", " (admin)") : "") + (sigOf(me.email) ? " ✍️" : "");
+  $("who").title = L("اضغط لإضافة أو تعديل توقيعك", "Click to add or edit your signature"); $("who").style.cursor = "pointer"; $("who").onclick = () => editSignature();
   $("gq").placeholder = L("🔍 بحث بالاسم أو الكود أو الكود الإضافي أو رقم الأمر…", "🔍 Search name, code, extra code, order no…");
   $("bLang").textContent = LANG === "en" ? "ع" : "EN";
   $("bOut").textContent = L("خروج", "Sign out");
@@ -872,3 +873,88 @@ const allItemsForPick = () => [
   ...Store.list("materials").filter(x => x.active !== false).map(x => ({ code: x.code, name: x.name, add_code: addCodeOf(x.code), sub: typName(x.typ) + " • " + x.unit, kind: "mat" })),
   ...productsSorted().map(x => ({ code: x.code, name: x.name, add_code: x.add_code || "", sub: L("منتج تام", "Finished") + (x.grp ? " • " + x.grp : ""), kind: "fg" }))
 ];
+
+/* ---------- حقول التاريخ الفارغة ----------
+   كروم بالعربي يكتب «يوم/شهر/سنة» بحروف معكوسة داخل حقل التاريخ الفارغ. الحل: الحقل الفارغ يظهر كنص عادي
+   بعبارة واضحة، وعند الضغط عليه يتحول لحقل تاريخ ويفتح التقويم مباشرة، وإذا تُرك فارغاً يرجع نصاً. */
+function fixDateInputs(root) {
+  (root || document).querySelectorAll('input[type="date"]:not([data-dt])').forEach(el => {
+    el.dataset.dt = "1";
+    if (!el.value) { el.type = "text"; el.placeholder = L("اختر التاريخ 📅", "Pick a date 📅"); el.classList.add("dt-empty"); }
+  });
+}
+document.addEventListener("focusin", e => {
+  const el = e.target; if (!el.dataset || !el.dataset.dt || el.type !== "text") return;
+  el.type = "date"; el.classList.remove("dt-empty");
+  try { el.showPicker && el.showPicker(); } catch (x) {}
+});
+document.addEventListener("focusout", e => {
+  const el = e.target; if (!el.dataset || !el.dataset.dt || el.type !== "date" || el.value) return;
+  setTimeout(() => { if (document.activeElement !== el && !el.value) { el.type = "text"; el.classList.add("dt-empty"); } }, 200);
+});
+new MutationObserver(ms => { for (const m of ms) if (m.addedNodes.length) { fixDateInputs(); break; } }).observe(document.documentElement, { childList: true, subtree: true });
+
+/* ---------- توقيع كل مستخدم (يظهر بالأزرق تحت الاسم في الاعتمادات والطباعة والتصدير) ----------
+   سجل signatures: {id: email, email, name, img: dataURL PNG شفاف بالأزرق, at} */
+const SIG_BLUE = [28, 85, 150];
+const emailByName = n => { if (!n) return ""; const u = DB.users.find(x => (x.full_name || "") === n || x.email === n); return u ? u.email : ""; };
+const sigOf = email => { const r = email ? Store.get("signatures", String(email).toLowerCase()) : null; return r && r.img ? r.img : ""; };
+// خلية توقيع: الاسم ثم صورة التوقيع إن وُجدت
+function sigCell(title, name, email) {
+  const img = sigOf(email || emailByName(name));
+  return `<div>${esc(title)}<br><span class="sg-nm">${esc(name || "")}</span>${img ? `<img class="sg-img" src="${img}" alt="">` : ""}</div>`;
+}
+// تحويل أي صورة/رسم إلى توقيع أزرق بخلفية شفافة ومقصوص على حدوده
+function sigFromCanvas(src) {
+  const w = src.width, h = src.height, cx = src.getContext("2d"), d = cx.getImageData(0, 0, w, h), px = d.data;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, a = px[i + 3] / 255, lum = (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255;
+    const ink = a * (1 - lum); // الحبر = الأغمق
+    const al = ink < 0.18 ? 0 : Math.min(1, (ink - 0.18) / 0.5);
+    px[i] = SIG_BLUE[0]; px[i + 1] = SIG_BLUE[1]; px[i + 2] = SIG_BLUE[2]; px[i + 3] = Math.round(al * 255);
+    if (al > 0) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return "";
+  cx.putImageData(d, 0, 0);
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, sc = Math.min(1, 420 / bw, 150 / bh);
+  const out = document.createElement("canvas"); out.width = Math.max(1, Math.round(bw * sc)); out.height = Math.max(1, Math.round(bh * sc));
+  out.getContext("2d").drawImage(src, x0, y0, bw, bh, 0, 0, out.width, out.height);
+  return out.toDataURL("image/png");
+}
+function editSignature(email, name) {
+  email = String(email || me.email).toLowerCase(); name = name || me.full_name;
+  const cur = sigOf(email);
+  const b = openDlg(`✍️ ${L("التوقيع", "Signature")} — ${name}`, `
+    <p class="note">${L("ارسم توقيعك بالماوس أو بإصبعك على الشاشة، أو ارفع صورة توقيع على ورقة بيضاء. سيظهر باللون الأزرق تحت اسمك عند الاعتماد وفي الطباعة وملفات PDF.", "Draw your signature or upload a photo of it on white paper. It appears in blue under your name on approvals, prints and PDFs.")}</p>
+    ${cur ? `<div class="row"><span class="note">${L("التوقيع الحالي", "Current")}:</span><img class="sg-prev" src="${cur}"></div>` : ""}
+    <canvas id="sgPad" class="sg-pad mt" width="1040" height="360"></canvas>
+    <div class="row mt"><button class="btn sm ghost" id="sgClr">🧽 ${L("مسح", "Clear")}</button><button class="btn sm ghost" id="sgUp">🖼️ ${L("رفع صورة توقيع", "Upload image")}</button>${cur ? `<button class="btn sm red" id="sgDel">🗑️ ${L("حذف التوقيع", "Delete")}</button>` : ""}<span class="sp"></span><img id="sgOut" class="sg-prev" style="display:none"></div>
+    <div class="foot"><button class="btn ghost" onclick="closeDlg('dlg2')">${L("إلغاء", "Cancel")}</button><button class="btn green" id="sgSv">💾 ${L("حفظ التوقيع", "Save signature")}</button></div>`, "mid", "dlg2");
+  const cv = $("sgPad"), cx = cv.getContext("2d"); let drawing = false, dirty = false, last = null;
+  const clear = () => { cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); dirty = false; $("sgOut").style.display = "none"; };
+  clear();
+  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.onpointerdown = e => { drawing = true; last = pos(e); cv.setPointerCapture(e.pointerId); };
+  cv.onpointermove = e => { if (!drawing) return; const p = pos(e); cx.strokeStyle = "#1C5596"; cx.lineWidth = 6; cx.lineCap = cx.lineJoin = "round"; cx.beginPath(); cx.moveTo(...last); cx.lineTo(...p); cx.stroke(); last = p; dirty = true; };
+  cv.onpointerup = cv.onpointercancel = () => { drawing = false; };
+  $("sgClr").onclick = clear;
+  $("sgUp").onclick = async () => {
+    const f = await pickFile("image/*"); if (!f) return;
+    const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+    clear(); const sc = Math.min(cv.width / img.width, cv.height / img.height); const w = img.width * sc, h = img.height * sc;
+    cx.drawImage(img, (cv.width - w) / 2, (cv.height - h) / 2, w, h); dirty = true;
+    // معاينة النتيجة الزرقاء
+    const tmp = document.createElement("canvas"); tmp.width = cv.width; tmp.height = cv.height; tmp.getContext("2d").drawImage(cv, 0, 0);
+    const prev = sigFromCanvas(tmp); if (prev) { $("sgOut").src = prev; $("sgOut").style.display = ""; }
+  };
+  if ($("sgDel")) $("sgDel").onclick = async () => { if (!await ask(L("حذف التوقيع؟", "Delete signature?"))) return; await Store.del("signatures", email); await Store.log("delete", "signatures", email, L("حذف توقيع", "Signature deleted")); closeDlg("dlg2"); toast(L("✓ تم الحذف", "✓ Deleted")); route(true); };
+  $("sgSv").onclick = async () => {
+    if (!dirty) return toast(L("ارسم التوقيع أولاً", "Draw your signature first"));
+    const tmp = document.createElement("canvas"); tmp.width = cv.width; tmp.height = cv.height; tmp.getContext("2d").drawImage(cv, 0, 0);
+    const img = sigFromCanvas(tmp); if (!img) return toast(L("التوقيع فارغ", "Signature is empty"));
+    await Store.put("signatures", { id: email, email, name, img, at: nowIso(), by: me.full_name });
+    await Store.log("update", "signatures", email, L("حفظ توقيع", "Signature saved"));
+    closeDlg("dlg2"); toast(L("✓ تم حفظ التوقيع", "✓ Signature saved")); paintShell(); route(true);
+  };
+}

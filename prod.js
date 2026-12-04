@@ -23,7 +23,7 @@ function apprBar(o) {
   return `<div class="appr">${o.returned ? `<div class="as cur" style="border-color:var(--coral)">↩️ ${L("مُرجع للتعديل", "Returned")}: ${esc(o.returned.reason || "")} <small>${esc(o.returned.by || "")}</small></div>` : ""}${list.map((st, k) => {
     const g = got[k], ok = !!g || (o.status !== "draft" && o.status !== "cancelled" && !steps.length);
     const who = g ? `${esc(g.by)} • ${dt(g.at)}` : (st.users || []).map(userName).map(esc).join("، ") || L("أي معتمد", "any approver");
-    return `<div class="as ${g ? "ok" : k === curI && !o.returned ? "cur" : ""}">${g ? "✅" : k === curI ? "⏳" : "○"} ${esc(stepName(st))} <small>${who}</small></div>`;
+    return `<div class="as ${g ? "ok" : k === curI && !o.returned ? "cur" : ""}">${g ? "✅" : k === curI ? "⏳" : "○"} ${esc(stepName(st))} <small>${who}</small>${g && sigOf(g.email) ? `<img src="${sigOf(g.email)}" style="height:22px;vertical-align:middle;margin-inline-start:6px">` : ""}</div>`;
   }).join("")}</div>`;
 }
 const orderStageCell = o => `${stageTag(o.status)}${o.status === "draft" ? `<span class="where">${esc(whereNow(o))}</span>` : ""}`;
@@ -242,9 +242,9 @@ function orderDocHtml(o) {
     <h3>${L("الخامات ومواد التعبئة", "Materials & packing")}</h3>
     <table><thead><tr><th>#</th><th>${L("كود الصنف", "Item")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("النوع", "Type")}</th><th>${L("لكل 1000", "Per 1000")}</th><th>${L("المطلوب", "Required")}</th>${showAct ? `<th>${L("المنصرف فعلياً", "Issued")}</th>` : ""}<th>${L("الوحدة", "Unit")}</th><th>${L("المخزن", "Store")}</th></tr></thead><tbody>${rows}</tbody></table>
     ${o.notes ? `<h3>${L("ملاحظات", "Notes")}</h3><div style="font-size:12px">${esc(o.notes)}</div>` : ""}
-    ${(() => { const got = o.appr || [], steps = apprSteps(); const ap = (got.length ? got.map(g => [L(g.name, g.name_en || g.name), g.by]) : steps.length ? steps.map(st => [stepName(st), ""]) : [[L("الاعتماد", "Approved by"), o.approved_by || ""]]);
-      const cells = [[L("مسئول الإنتاج", "Production manager"), o.created_by_name || ""], ...ap, [L("أمين مخزن الخامات", "Raw store keeper"), ""], [L("أمين مخزن المنتج التام", "FG store keeper"), ""]];
-      return `<div class="sig ${cells.length > 4 ? "many" : ""}">${cells.map(c => `<div>${esc(c[0])}<br>${esc(c[1])}</div>`).join("")}</div>`; })()}`, { no: o.no, sub: o.date, code: p.add_code || "" });
+    ${(() => { const got = o.appr || [], steps = apprSteps(); const ap = (got.length ? got.map(g => [L(g.name, g.name_en || g.name), g.by, g.email]) : steps.length ? steps.map(st => [stepName(st), "", ""]) : [[L("الاعتماد", "Approved by"), o.approved_by || "", o.status !== "draft" ? emailByName(o.approved_by) : ""]]);
+      const cells = [[L("مسئول الإنتاج", "Production manager"), o.created_by_name || "", o.created_by], ...ap, [L("أمين مخزن الخامات", "Raw store keeper"), "", ""], [L("أمين مخزن المنتج التام", "FG store keeper"), "", ""]];
+      return `<div class="sig ${cells.length > 4 ? "many" : ""}">${cells.map(c => c[1] ? sigCell(c[0], c[1], c[2]) : `<div>${esc(c[0])}<br>&nbsp;</div>`).join("")}</div>`; })()}`, { no: o.no, sub: o.date, code: p.add_code || "" });
 }
 function showOrder(id) {
   const o = Store.get("orders", id); if (!o) return toast(L("الأمر غير موجود", "Order not found"));
