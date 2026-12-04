@@ -59,8 +59,9 @@ async function importPrices() {
   if (!parsed.rows.length) return toast(L("الملف ليس تقرير «أرصدة المخازن _ كمية / قيمة» أو لا يحتوي أصنافاً", "Not a store quantity/value report"), 6000);
   const known = c => Store.get("products", c) || Store.get("materials", c);
   // سعر وحدة الموقع = سعر وحدة المتكامل ÷ (عدد وحدات الموقع في وحدة المتكامل) — طن ÷1000، عبوة/سطل ÷ وزن العبوة
-  const keep = parsed.rows.filter(r => known(r.item)).map(r => { const f = erpToSite(r.item, r.unit, 1) || 1; return { ...r, price: round(r.erp_cost / f, 6) }; });
-  const skip = parsed.rows.filter(r => !known(r.item));
+  const rawSt = String(S().store_raw || 12);
+  const keep = parsed.rows.filter(r => known(r.item) || String(r.store) === rawSt).map(r => { const f = erpToSite(r.item, r.unit, 1) || 1; return { ...r, price: round(r.erp_cost / f, 6) }; });
+  const skip = parsed.rows.filter(r => !known(r.item) && String(r.store) !== rawSt);
   const noPrice = keep.filter(r => !(r.erp_cost > 0));
   const use = keep.filter(r => r.erp_cost > 0);
   const changed = use.filter(r => { const p = priceRec(r.item); return !p || round(num(p.price), 4) !== round(r.price, 4); });
@@ -72,6 +73,7 @@ async function importPrices() {
       <div class="kpi k4"><div class="l">${L("أسعار تغيرت", "Changed")}</div><div class="v">${changed.length}</div></div>
       <div class="kpi k3"><div class="l">${L("سعرها صفر (تجاهل)", "Zero cost (ignored)")}</div><div class="v">${noPrice.length}</div></div>
       <div class="kpi"><div class="l">${L("ليست في الموقع (تجاهل)", "Not in site (ignored)")}</div><div class="v">${skip.length}</div></div>
+      <div class="kpi"><div class="l">${L("خامات بالمتكامل ليست في الموقع (سعرها محفوظ)", "ERP raw items not in site (price kept)")}</div><div class="v">${use.filter(r => !known(r.item)).length}</div></div>
     </div>
     <div class="tw mt" style="max-height:340px;overflow:auto"><table><thead><tr><th>${L("الصنف", "Item")}</th><th>${L("سعر المتكامل", "ERP cost")}</th><th>${L("سعر وحدة الموقع", "Site unit price")}</th><th>${L("السابق", "Previous")}</th><th>${L("التغير", "Change")}</th></tr></thead><tbody>
       ${changed.slice(0, 250).map(r => { const p = priceRec(r.item), pv = p ? num(p.price) : null, ch = pv ? (r.price - pv) / pv * 100 : null; return `<tr><td><code>${esc(r.item)}</code> <small dir="ltr">${esc(r.name)}</small></td><td class="n">${fmt(r.erp_cost, 2)} / ${esc(r.unit)}</td><td class="n"><b>${fmt(r.price, 4)}</b> / ${esc(unit(r.item))}</td><td class="n">${pv != null ? fmt(pv, 4) : "—"}</td><td class="n" style="color:${ch > 0 ? "var(--red)" : "var(--green)"}">${ch != null ? fmt(ch, 1) + "%" : L("جديد", "new")}</td></tr>`; }).join("") || `<tr><td colspan="5" class="note">${L("لا يوجد تغيير عن آخر تحديث", "No change since last update")}</td></tr>`}
@@ -82,7 +84,7 @@ async function importPrices() {
     $("ipGo").disabled = true;
     try {
       const at = nowIso();
-      await Store.putMany("prices", use.map(r => { const p = priceRec(r.item); return { id: r.item, item: r.item, name: r.name, store: r.store, erp_unit: r.unit, erp_cost: r.erp_cost, price: r.price, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "erp", at, report_date: parsed.date, file: file.name, by: me.full_name }; }));
+      await Store.putMany("prices", use.map(r => { const p = priceRec(r.item); return { id: r.item, item: r.item, name: r.name, store: r.store, in_site: !!known(r.item), erp_unit: r.unit, erp_cost: r.erp_cost, price: r.price, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "erp", at, report_date: parsed.date, file: file.name, by: me.full_name }; }));
       await Store.put("sync", { id: "prices", at, kept: use.length, changed: changed.length, file: file.name, report_date: parsed.date, by: me.full_name });
       await Store.log("import", "prices", file.name, `${L("تحديث الأسعار من المتكامل", "ERP price update")} • ${use.length} ${L("صنف", "items")} • ${L("تغير", "changed")} ${changed.length}`);
       closeDlg("dlg2"); toast(L("✓ تم تحديث الأسعار", "✓ Prices updated"), 4000); route(true);
@@ -95,6 +97,55 @@ function pricesBanner() {
   const days = (Date.now() - new Date(s.at).getTime()) / 864e5;
   return `<div class="sum ${days > 31 ? "warn" : "ok"}">💲 ${L("آخر تحديث للأسعار", "Prices last updated")}: <b>${dt(s.at)}</b> • ${s.kept} ${L("صنف", "items")} • ${esc(s.by || "")}${s.report_date ? ` • ${L("تقرير حتى", "report as of")} ${esc(s.report_date)}` : ""}</div>`;
 }
+/* ---------- تصحيح كود صنف داخل كل الفورمات (مثال: 121DAPJ ← 111DAPJ) ---------- */
+// أكواد شكاير في الفورمات القديمة ← كودها في المتكامل (حسب الاسم في تقرير الأرصدة)
+const CODE_FIX = { "11212306": "112123006", "1121230625": "11212300625", "11215388": "112153808", "11216406": "112164006", "11218185125": "1121818525", "11223230": "1122323" };
+const canFixCode = () => isAdmin() || can("m.direct");
+// اقتراحات: صنف في فورمة بدون سعر، وله صنف آخر بنفس الاسم وله سعر
+function codeFixSuggestions() {
+  const used = new Map(); Store.list("formulas").forEach(f => (f.lines || []).forEach(l => { if (l.typ !== "water") used.set(l.item, (used.get(l.item) || 0) + 1); }));
+  const out = [];
+  used.forEach((n, it) => {
+    if (priceOf(it) != null) return;
+    const m = Store.get("materials", it); if (!m) return;
+    const twin = Store.list("materials").find(x => x.code !== it && norm(x.name) === norm(m.name) && priceOf(x.code) != null);
+    if (twin) return out.push({ from: it, to: twin.code, name: m.name, n });
+    const k = CODE_FIX[it]; if (k && priceOf(k) != null) out.push({ from: it, to: k, name: (priceRec(k) || {}).name || m.name, n });
+  });
+  return out;
+}
+async function replaceFormulaCode(from, to) {
+  from = String(from || "").trim(); to = String(to || "").trim();
+  if (!from || !to || from === to) return false;
+  let tm = Store.get("materials", to) || Store.get("products", to), newMat = null;
+  if (!tm) {
+    const pr = priceRec(to);
+    if (!pr) { toast(`${L("الكود غير موجود في الموقع ولا في آخر ملف أسعار", "Code not found in site or last price file")}: ${to}`, 5000); return false; }
+    const pcs = /حب|رول|pc/i.test(pr.erp_unit || ""), old = Store.get("materials", from) || {};
+    newMat = { code: to, name: pr.name || old.name || to, unit: pcs ? "PCS" : "K.G", typ: pcs ? "pack" : (old.typ || "raw"), store: num(pr.store) || 12, issue: true, min_qty: 0, active: true, notes: L("أضيف من ملف أسعار المتكامل", "Added from ERP price file") };
+    tm = newMat;
+  }
+  const fs = Store.list("formulas").filter(f => (f.lines || []).some(l => l.item === from));
+  if (!fs.length) { toast(`${L("الكود غير مستخدم في أي فورمة", "Code not used in any formula")}: ${from}`, 4000); return false; }
+  if (!await ask(L(`استبدال ${from} بـ ${to} في ${fs.length} فورمة؟`, `Replace ${from} with ${to} in ${fs.length} formula(s)?`))) return false;
+  const nm = tm.name || "";
+  if (newMat) { await Store.put("materials", { ...newMat, id: newMat.code }); await Store.log("create", "materials", newMat.code, L("صنف جديد من ملف أسعار المتكامل", "New item from ERP price file")); }
+  await Store.putMany("formulas", fs.map(f => ({ ...f, lines: f.lines.map(l => l.item === from ? { ...l, item: to, desc: nm || l.desc } : l) })));
+  await Store.log("update", "formulas", from + " → " + to, `${L("تصحيح كود في الفورمات", "Code corrected in formulas")}: ${from} → ${to} (${fs.length}): ${fs.map(f => f.product + "/" + f.fno).join(", ")}`);
+  toast(`✓ ${L("تم تصحيح الكود في", "Code corrected in")} ${fs.length} ${L("فورمة", "formulas")}`, 4000);
+  return true;
+}
+async function askFixCode() {
+  const from = await askText(L("الكود الخطأ الموجود في الفورمات:", "Wrong code used in formulas:"), ""); if (!from) return;
+  const to = await askText(L("الكود الصحيح (كما في المتكامل):", "Correct code (as in the ERP):"), ""); if (!to) return;
+  if (await replaceFormulaCode(from, to)) route(true);
+}
+function codeFixBanner() {
+  if (!canFixCode()) return "";
+  const sg = codeFixSuggestions(); if (!sg.length) return "";
+  return `<div class="sum warn">🔁 ${L("أكواد في الفورمات بدون سعر، ولها صنف بنفس الاسم في المتكامل:", "Formula codes without a price that have a same-name ERP item:")} ${sg.map(x => `<button class="btn sm" data-fix="${esc(x.from)}|${esc(x.to)}">${esc(x.from)} ← ${esc(x.to)} <small dir="ltr">${esc(x.name)}</small> (${x.n})</button>`).join(" ")}</div>`;
+}
+function wireCodeFix(m) { $$("[data-fix]", m).forEach(bt => bt.onclick = async () => { const [a, b] = bt.dataset.fix.split("|"); if (await replaceFormulaCode(a, b)) route(true); }); if ($("cxFix")) $("cxFix").onclick = askFixCode; }
 const noCost = m => { m.innerHTML = `<div class="card"><div class="sum warn">🔒 ${L("لا تملك صلاحية عرض التكاليف والأسعار", "You can't view costs and prices")}</div></div>`; };
 
 /* ---------- شاشة أسعار الخامات ---------- */
@@ -106,8 +157,8 @@ VIEW_FN["raw/prices"] = m => {
   const all = Store.list("materials").filter(x => x.typ !== "water").map(x => { const p = priceRec(x.code) || {}; return { item: x.code, name: x.name, typ: x.typ, unit: x.unit, price: p.price ?? null, erp_cost: p.erp_cost ?? null, erp_unit: p.erp_unit || "", prev: p.prev ?? null, chg: p.prev ? (num(p.price) - num(p.prev)) / num(p.prev) * 100 : null, src: p.src || "", at: p.at || "", used: used.has(x.code) }; })
     .sort((a, b) => String(a.item).localeCompare(String(b.item)));
   const cnt = k => k === "all" ? all.length : k === "miss" ? all.filter(r => r.price == null && r.used).length : all.filter(r => r.chg).length;
-  m.innerHTML = `<div class="card"><h2>💲 ${L("أسعار الخامات ومواد التعبئة", "Raw & packing prices")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cpImp">💲 ${L("تحديث الأسعار", "Update prices")}</button><button class="btn sm" id="cpSave" disabled>💾 ${L("حفظ الأسعار اليدوية", "Save manual prices")}</button>` : ""}<button class="btn sm ghost" onclick="go('fg','cost')">🧮 ${L("تكلفة المنتجات", "Product costs")}</button>${exportBar("cp")}</span></h2>
-    ${pricesBanner()}
+  m.innerHTML = `<div class="card"><h2>💲 ${L("أسعار الخامات ومواد التعبئة", "Raw & packing prices")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cpImp">💲 ${L("تحديث الأسعار", "Update prices")}</button><button class="btn sm" id="cpSave" disabled>💾 ${L("حفظ الأسعار اليدوية", "Save manual prices")}</button>` : ""}${canFixCode() ? `<button class="btn sm" id="cxFix">🔁 ${L("تصحيح كود في الفورمات", "Fix a code in formulas")}</button>` : ""}<button class="btn sm ghost" onclick="go('fg','cost')">🧮 ${L("تكلفة المنتجات", "Product costs")}</button>${exportBar("cp")}</span></h2>
+    ${pricesBanner()}${codeFixBanner()}
     <div class="chips" id="cpCh">${[["all", L("الكل", "All")], ["miss", "⚠️ " + L("بدون سعر ومستخدمة في فورمة", "No price, used in a formula")], ["chg", "📈 " + L("تغير سعرها", "Price changed")]].map(c => `<button class="chip ${CPF.f === c[0] ? "on" : ""}" data-f="${c[0]}">${esc(c[1])}<span class="n">${cnt(c[0])}</span></button>`).join("")}</div>
     <div class="toolbar mt"><input type="search" class="grow" id="cpQ" placeholder="${L("بحث بالكود أو الاسم…", "Search…")}" value="${esc(CPF.q)}"></div><div id="cpT"></div>
     <p class="note">${L("السعر بوحدة الموقع: للكيلو للخامات، وللحبة لمواد التعبئة. سعر الطن في المتكامل يُقسم على 1000 تلقائياً. يمكنك كتابة سعر يدوي لصنف ليس له سعر في المتكامل.", "Price per site unit: per kg for raw, per piece for packing. ERP price per tonne is divided by 1000. You can type a manual price.")}</p></div>`;
@@ -131,6 +182,7 @@ VIEW_FN["raw/prices"] = m => {
   $$("#cpCh .chip").forEach(c => c.onclick = () => { CPF.f = c.dataset.f; VIEW_FN["raw/prices"](m); });
   $("cpQ").oninput = debounce(() => { CPF.q = $("cpQ").value.trim(); draw(); });
   if ($("cpImp")) $("cpImp").onclick = importPrices;
+  wireCodeFix(m);
   if ($("cpSave")) $("cpSave").onclick = async () => {
     const at = nowIso(), put = [], del = [];
     edits.forEach((v, it) => { const p = priceRec(it), x = Store.get("materials", it) || {}; if (v == null) { if (p) del.push(it); } else put.push({ ...(p || {}), id: it, item: it, name: x.name || "", price: v, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "manual", at, by: me.full_name }); });
@@ -149,8 +201,8 @@ VIEW_FN["fg/cost"] = m => {
   VIEW_LIVE = false;
   const all = costRows(), grps = [...new Set(all.map(r => r.grp).filter(Boolean))];
   const withC = all.filter(r => r.kg != null), miss = all.filter(r => r.miss);
-  m.innerHTML = `<div class="card"><h2>🧮 ${L("تكلفة المنتجات النهائية", "Finished product costs")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cfImp">💲 ${L("تحديث الأسعار", "Update prices")}</button>` : ""}<button class="btn sm ghost" onclick="go('raw','prices')">💲 ${L("أسعار الخامات", "Raw prices")}</button>${exportBar("cf")}</span></h2>
-    ${pricesBanner()}
+  m.innerHTML = `<div class="card"><h2>🧮 ${L("تكلفة المنتجات النهائية", "Finished product costs")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cfImp">💲 ${L("تحديث الأسعار", "Update prices")}</button>` : ""}${canFixCode() ? `<button class="btn sm" id="cxFix">🔁 ${L("تصحيح كود في الفورمات", "Fix a code in formulas")}</button>` : ""}<button class="btn sm ghost" onclick="go('raw','prices')">💲 ${L("أسعار الخامات", "Raw prices")}</button>${exportBar("cf")}</span></h2>
+    ${pricesBanner()}${codeFixBanner()}
     <div class="kpis">
       <div class="kpi main"><div class="l">${L("منتجات محسوبة", "Products costed")}</div><div class="v">${withC.length}</div></div>
       <div class="kpi k3"><div class="l">${L("ينقصها سعر خامة", "Missing a price")}</div><div class="v">${miss.length}</div></div>
@@ -180,6 +232,7 @@ VIEW_FN["fg/cost"] = m => {
   $("cfQ").oninput = debounce(() => { CFq.q = $("cfQ").value.trim(); draw(); });
   $("cfG").onchange = () => { CFq.grp = $("cfG").value; draw(); };
   if ($("cfImp")) $("cfImp").onclick = importPrices;
+  wireCodeFix(m);
   if ($("cfX")) $("cfX").onchange = async () => { await Store.put("settings", { ...S(), id: "main", cost_extra_t: num($("cfX").value) }); await Store.log("update", "settings", "cost_extra_t", `${L("تكاليف إضافية للطن", "Extra cost per tonne")}: ${num($("cfX").value)}`); toast(L("✓ تم الحفظ", "✓ Saved")); VIEW_FN["fg/cost"](m); };
   wireExport(m, "cf", () => ({ title: L("تكلفة المنتجات النهائية", "Finished product costs"), sub: L("حتى تاريخ", "As of") + " " + today(), file: "Product_Costs", cols: cols.map(c => ({ ...c, f: null })), rows, landscape: true }));
 };
