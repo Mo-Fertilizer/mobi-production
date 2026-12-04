@@ -337,3 +337,15 @@ nav.tabs .badge.ring { animation: pf-ring 1.6s ease-in-out infinite; }
 .tag.pl-done { background: rgba(58,165,107,.15); color: #217a48; } .tag.pl-postponed { background: rgba(255,122,92,.15); color: #b8452c; } .tag.pl-cancelled { background: #eee; color: #777; }
 @media (max-width: 1100px) { .pw-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .pw-grid { grid-template-columns: 1fr; } .pw-day { min-height: 0; } }
+
+/* ===== حد الطلب وطلبات الشراء ===== */
+input.q.mini { width: 96px; padding: 4px 6px; }
+.tag.ro-out { background: rgba(255,122,92,.18); color: #b8452c; } .tag.ro-low { background: rgba(242,179,61,.2); color: #8a5a00; }
+.tag.ro-near { background: rgba(242,179,61,.1); color: #8a6a00; } .tag.ro-ok { background: rgba(58,165,107,.15); color: #217a48; } .tag.ro-none { background: #eee; color: #777; }
+.tag.pr-draft { background: #eef2f6; color: var(--navy); } .tag.pr-sent { background: rgba(28,85,150,.12); color: var(--navy); } .tag.pr-approved { background: rgba(58,165,107,.15); color: #217a48; }
+.tag.pr-ordered { background: rgba(18,194,194,.15); color: #0b7f7f; } .tag.pr-received { background: rgba(58,165,107,.25); color: #17653a; } .tag.pr-cancelled { background: #eee; color: #777; }
+
+/* شاشة تحميل عند تحديث الصفحة */
+html.booting #loginForm { display: none; }
+html.booting #login::after { content: ""; width: 54px; height: 54px; border-radius: 50%; border: 5px solid rgba(255,255,255,.35); border-top-color: var(--green, #2e7d32); animation: bootspin .8s linear infinite; position: relative; z-index: 2; }
+@keyframes bootspin { to { transform: rotate(360deg); } }

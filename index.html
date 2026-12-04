@@ -17,6 +17,10 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 <link rel="stylesheet" href="style.css">
+<script>
+/* يمنع ظهور شاشة الدخول لحظياً عند تحديث الصفحة والجلسة قائمة */
+try { if (sessionStorage.getItem("pf-user") || Object.keys(localStorage).some(k => /^sb-.*-auth-token$/.test(k))) document.documentElement.classList.add("booting"); } catch (e) {}
+</script>
 </head>
 <body>
 
@@ -75,5 +79,6 @@
 <script src="stores.js"></script>
 <script src="admin.js"></script>
 <script src="plan.js"></script>
+<script src="reorder.js"></script>
 </body>
 </html>

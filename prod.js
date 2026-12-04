@@ -39,6 +39,8 @@ VIEW_FN["home"] = (m) => {
   const pend = Store.list("requests").filter(r => r.status === "pending").length;
   const bal = balances(S().store_raw);
   const low = M.filter(x => num(x.min_qty) > 0 && (bal.get(x.code)?.bal || 0) < num(x.min_qty));
+  const fgLow = typeof reorderRows === "function" ? reorderRows("fg").filter(r => ["out", "low"].includes(r.st)) : [];
+  const openPR = Store.list("purchase").filter(p => ["sent", "approved", "ordered"].includes(p.status)).length;
   const cnt = g => P.filter(p => p.grp === g).length;
   const revOpen = Store.list("reviews").filter(r => !r.done).length;
   const myW = myPendingOrders(), myR = myReturnedOrders();
@@ -72,6 +74,9 @@ VIEW_FN["home"] = (m) => {
   const al = [];
   low.forEach(x => al.push(`<div class="sum warn">📉 ${L("رصيد منخفض", "Low stock")}: <code>${esc(x.code)}</code> ${esc(x.name)} — ${fmt(bal.get(x.code)?.bal || 0)} / ${fmt(x.min_qty)}</div>`));
   open.filter(o => o.status === "draft").slice(0, 6).forEach(o => al.push(`<div class="sum">📝 <a href="#" data-o="${esc(o.id)}">${esc(o.no)}</a> • ${esc(prodName(o.product))} — ${esc(whereNow(o))}</div>`));
+  if (low.length > 3) { al.splice(0, low.length, `<div class="sum warn">📉 ${low.length} ${L("خامة / مادة تعبئة تحت الحد الأدنى", "raw items below minimum")} <a href="#raw/reorder">${L("عرض وإنشاء طلب شراء", "View & request")}</a></div>`); }
+  if (fgLow.length) al.push(`<div class="sum warn">📦 ${fgLow.length} ${L("منتج تام تحت الحد الأدنى", "finished goods below minimum")} <a href="#fg/reorder">${L("عرض", "View")}</a></div>`);
+  if (openPR) al.push(`<div class="sum">🛒 ${openPR} ${L("طلب شراء مفتوح", "open purchase requests")} <a href="#raw/purchase">${L("متابعة", "Follow up")}</a></div>`);
   if (pend) al.push(`<div class="sum">📨 ${pend} ${L("طلب تعديل بانتظار الاعتماد", "change requests pending")}</div>`);
   if (revOpen) al.push(`<div class="sum warn">🔎 ${revOpen} ${L("ملاحظة في مراجعة البيانات تحتاج تأكيد (مثل كود الداب 121DAPJ / 111DAPJ)", "data-review notes need confirmation")} <a href="#codes/review">${L("فتح", "Open")}</a></div>`);
   $("hAlerts").innerHTML = al.join("") || `<div class="sum ok">✓ ${L("لا توجد تنبيهات", "No alerts")}</div>`;

@@ -61,7 +61,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -232,7 +232,7 @@ let me = null;
 const PERM_TREE = () => [
   [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
   [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
-  [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")]]],
+  [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")], ["s.min", L("تحديد الحد الأدنى للطلب", "Set reorder levels")], ["s.purchase", L("إنشاء ومتابعة طلبات الشراء", "Create purchase requests")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
 ];
 const isAdmin = () => me && me.role === "admin";
@@ -302,11 +302,11 @@ async function afterAuth(localEmail) {
   const u = DB.users.find(x => x.email.toLowerCase() === String(email).toLowerCase());
   if (!u || !u.active) {
     if (CLOUD) await sb.auth.signOut();
-    $("lgMsg").textContent = L("هذا الحساب غير مفعل في النظام", "This account is not active"); return;
+    endBoot(); $("lgMsg").textContent = L("هذا الحساب غير مفعل في النظام", "This account is not active"); return;
   }
   me = { email: u.email, full_name: u.full_name || u.email, role: u.role, perms: u.perms || [], whatsapp: u.whatsapp || "" };
   $("lgMsg").textContent = "";
-  $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  $("login").classList.add("hidden"); $("app").classList.remove("hidden"); endBoot();
   if (CLOUD) startRealtime();
   else window.addEventListener("storage", e => { if (e.key === LKEY) { Local.load().then(() => liveRefresh()); } });
   Store.log("login", "", "", L("تسجيل دخول", "Sign in"));
@@ -378,8 +378,8 @@ let VIEW_LIVE = true;
 const VIEWS = () => [
   { id: "home", ic: "🌿", t: L("لوحة المتابعة", "Dashboard"), p: "v.home" },
   { id: "prod", ic: "🏭", t: L("الإنتاج", "Production"), p: "v.prod", subs: [["orders", L("أوامر الإنتاج ومراحل التنفيذ", "Orders & stages")], ["new", L("➕ أمر إنتاج جديد", "➕ New order")], ["plan", L("حاسبة الاحتياج", "Requirement calculator")], ["runs", L("التشغيلات النمطية (المتكامل)", "Standard runs (ERP)")], ["rep", L("تقارير الإنتاج", "Production reports")]] },
-  { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
-  { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
+  { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
+  { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["purchase", L("طلبات الشراء", "Purchase requests")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
   { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
   { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
@@ -819,13 +819,17 @@ function setLang(l) {
   document.documentElement.lang = l; document.documentElement.dir = l === "en" ? "ltr" : "rtl";
   paintLogin(); if (me) { paintShell(); route(true); }
 }
+// عند تحديث الصفحة والجلسة قائمة: لا نعرض شاشة الدخول، بل شاشة تحميل ثم نفس الصفحة (#hash)
+function endBoot() { document.documentElement.classList.remove("booting"); }
 async function boot() {
   wireShell();
   if (!CLOUD) await Local.load();
   paintLogin();
   try {
-    if (CLOUD) { const { data } = await sb.auth.getSession(); if (data.session) await afterAuth(); }
-    else { const u = sessionStorage.getItem("pf-user"); if (u) await afterAuth(u); }
-  } catch (e) { $("lgMsg").textContent = e.message; }
+    let had = false;
+    if (CLOUD) { const { data } = await sb.auth.getSession(); if (data.session) { had = true; document.documentElement.classList.add("booting"); await afterAuth(); } }
+    else { const u = sessionStorage.getItem("pf-user"); if (u) { had = true; document.documentElement.classList.add("booting"); await afterAuth(u); } }
+    if (!had || !me) endBoot();
+  } catch (e) { endBoot(); $("lgMsg").textContent = dbErr ? dbErr(e) : e.message; }
 }
 document.addEventListener("DOMContentLoaded", boot);

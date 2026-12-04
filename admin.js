@@ -7,6 +7,20 @@ const inRange = d => (!RP.from || d >= RP.from) && (!RP.to || d <= RP.to);
 const grpOk = code => !RP.grp || (Store.get("products", code) || {}).grp === RP.grp;
 const C = (k, t, o = {}) => ({ k, t, ...o });
 const REPORTS = () => [
+  // ---------- حد الطلب ----------
+  { id: "fg.reorder", sec: "fg", t: L("المنتجات المطلوب إنتاجها (تحت حد الطلب)", "Finished goods to produce (below minimum)"), d: L("الرصيد مقابل الحد الأدنى والكمية المقترحة", "Balance vs minimum and suggested qty"), run() {
+    return { cols: [C("item", L("الكود", "Code")), C("add_code", L("الكود الإضافي", "Extra code")), C("name", L("المنتج", "Product")), C("grp", L("المجموعة", "Group")), C("bal", L("الرصيد كجم", "Balance kg"), { n: 1, d: 0 }), C("min_qty", L("الحد الأدنى", "Minimum"), { n: 1, d: 0 }), C("need", L("الكمية المقترحة", "Suggested"), { n: 1, d: 0, sum: 1 }), C("stN", L("الحالة", "Status"))],
+      rows: reorderRows("fg").filter(r => ["out", "low"].includes(r.st) && (!RP.grp || r.grp === RP.grp)).map(r => ({ ...r, stN: RO_ST()[r.st][0] })) };
+  } },
+  { id: "raw.reorder", sec: "raw", t: L("الخامات ومواد التعبئة المطلوبة (تحت حد الطلب)", "Raw & packing below minimum"), d: L("مع الاستهلاك الشهري وعدد أيام التغطية", "With monthly use and days of cover"), run() {
+    return { cols: [C("item", L("الكود", "Code")), C("name", L("الاسم", "Name")), C("typN", L("النوع", "Type")), C("unit", L("الوحدة", "Unit")), C("bal", L("الرصيد", "Balance"), { n: 1, d: 2 }), C("use", L("استهلاك شهري", "Monthly use"), { n: 1, d: 1 }), C("days", L("يكفي (يوم)", "Cover (days)"), { n: 1, d: 0 }), C("min_qty", L("الحد الأدنى", "Minimum"), { n: 1, d: 2 }), C("need", L("الكمية المقترحة", "Suggested"), { n: 1, d: 2 }), C("stN", L("الحالة", "Status"))],
+      rows: reorderRows("raw").filter(r => ["out", "low"].includes(r.st)).map(r => ({ ...r, typN: typName(r.typ), stN: RO_ST()[r.st][0] })) };
+  } },
+  { id: "raw.purchase", sec: "raw", t: L("طلبات الشراء في فترة", "Purchase requests in period"), d: L("كل الأصناف المطلوبة وحالة كل طلب", "Requested items and status"), run() {
+    const rows = [];
+    Store.list("purchase").filter(p => inRange(p.date)).forEach(p => (p.lines || []).forEach(l => rows.push({ no: p.no, date: p.date, item: l.item, name: l.name, qty: l.qty, unit: l.unit, st: prStName(p.status), by: p.created_by_name || "" })));
+    return { cols: [C("no", L("رقم الطلب", "No")), C("date", L("التاريخ", "Date")), C("item", L("الكود", "Code")), C("name", L("الصنف", "Item")), C("qty", L("الكمية", "Qty"), { n: 1, d: 2 }), C("unit", L("الوحدة", "Unit")), C("st", L("الحالة", "Status")), C("by", L("بواسطة", "By"))], rows: rows.sort((a, b) => String(b.no).localeCompare(String(a.no))) };
+  } },
   // ---------- خطة العمل ----------
   { id: "work.vsActual", sec: "work", t: L("الخطة مقابل الفعلي حسب الأسبوع", "Plan vs actual by week"), d: L("الكمية المخططة والمنتجة ونسبة الإنجاز", "Planned, produced and achievement"), run() {
     const m = new Map();
