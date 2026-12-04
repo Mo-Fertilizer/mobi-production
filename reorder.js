@@ -53,7 +53,7 @@ function reorderView(m, kind) {
       <div class="kpi"><div class="l">${L("بدون حد محدد", "No minimum set")}</div><div class="v">${cnt("none")}</div></div>
     </div>
     <div class="chips mt" id="roCh">${chips.map(c => `<button class="chip ${F.f === c[0] ? "on" : ""}" data-f="${c[0]}">${esc(c[1])}<span class="n">${cnt(c[0])}</span></button>`).join("")}</div>
-    <div class="toolbar mt"><input type="search" class="grow" id="roQ" placeholder="${L("بحث بالكود أو الاسم أو الكود الإضافي…", "Search…")}" value="${esc(F.q)}"><label><input type="checkbox" id="roAll"> ${L("تحديد الكل", "Select all")}</label></div>
+    <div class="toolbar mt"><input type="search" class="grow" id="roQ" placeholder="${L("بحث بالكود أو الاسم أو الكود الإضافي…", "Search…")}" value="${esc(F.q)}">${isFg ? `<select id="roG"><option value="">${L("كل المجموعات", "All groups")}</option>${GROUPS.map(g => `<option ${F.g === g ? "selected" : ""}>${g}</option>`).join("")}</select>` : `<select id="roG"><option value="">${L("كل الأنواع", "All types")}</option><option value="raw" ${F.g === "raw" ? "selected" : ""}>${esc(typName("raw"))}</option><option value="pack" ${F.g === "pack" ? "selected" : ""}>${esc(typName("pack"))}</option></select>`}<label><input type="checkbox" id="roAll"> ${L("تحديد الكل", "Select all")}</label></div>
     <div id="roT"></div>
     <p class="note">${L("الحد الأدنى بوحدة الموقع: كجم للمنتجات والخامات، وحبة لمواد التعبئة. الكمية المقترحة = الحد الأدنى − الرصيد، أو «كمية الطلب المعتادة» إن كانت أكبر.", "Minimum in site units (kg; pcs for packing). Suggested = min − balance, or the usual order qty if larger.")}${isFg ? "" : " " + L("الاستهلاك الشهري = متوسط صرف الإنتاج آخر 3 شهور.", "Monthly use = average production issue over the last 3 months.")}</p></div>`;
   const edits = new Map();
@@ -72,7 +72,7 @@ function reorderView(m, kind) {
     { k: "st", t: L("الحالة", "Status"), f: r => roTag(r.st), x: r => RO_ST()[r.st][0] }
   ];
   const draw = () => {
-    rows = all.filter(r => (F.f === "all" || (F.f === "need" ? ["out", "low"].includes(r.st) : r.st === F.f)) && searchMatch(F.q, r.item, r.name, r.add_code))
+    rows = all.filter(r => (!F.g || (isFg ? r.grp === F.g : r.typ === F.g)) && (F.f === "all" || (F.f === "need" ? ["out", "low"].includes(r.st) : r.st === F.f)) && searchMatch(F.q, r.item, r.name, r.add_code))
       .sort((a, b) => ({ out: 0, low: 1, near: 2, ok: 3, none: 4 }[a.st] - { out: 0, low: 1, near: 2, ok: 3, none: 4 }[b.st]) || String(a.item).localeCompare(String(b.item)));
     mountTable($("roT"), cols, rows, { rowCls: r => r.st === "out" ? "bad" : r.st === "low" ? "warn" : "", empty: F.f === "need" ? `✓ ${L("لا توجد أصناف تحت الحد الأدنى", "Nothing below minimum")}` : L("لا توجد أصناف", "No items") });
     $$("[data-min],[data-rq]", m).forEach(inp => inp.oninput = () => { const it = inp.dataset.min || inp.dataset.rq; const e = edits.get(it) || {}; e[inp.dataset.min ? "min_qty" : "reorder_qty"] = num(inp.value); edits.set(it, e); if ($("roSave")) { $("roSave").disabled = false; $("roSave").textContent = `💾 ${L("حفظ الحدود", "Save levels")} (${edits.size})`; } });
@@ -80,6 +80,7 @@ function reorderView(m, kind) {
   draw();
   $$("#roCh .chip").forEach(c => c.onclick = () => { F.f = c.dataset.f; reorderView(m, kind); });
   $("roQ").oninput = debounce(() => { F.q = $("roQ").value.trim(); draw(); });
+  $("roG").onchange = () => { F.g = $("roG").value; draw(); };
   $("roAll").onchange = () => $$("[data-sel]", m).forEach(x => x.checked = $("roAll").checked);
   const selected = () => $$("[data-sel]:checked", m).map(x => rows.find(r => r.item === x.dataset.sel)).filter(Boolean);
   if ($("roSave")) $("roSave").onclick = async () => {
@@ -121,7 +122,7 @@ VIEW_FN["fg/reorder"] = m => reorderView(m, "fg");
 VIEW_FN["raw/reorder"] = m => reorderView(m, "raw");
 
 /* ============================ طلبات الشراء ============================ */
-const PF = { st: "open", q: "" };
+const PF = { st: "open", q: "", k: "", from: "", to: "", late: false };
 VIEW_FN["raw/purchase"] = (m) => {
   const P = Store.list("purchase");
   const chips = [["open", L("المفتوحة", "Open")], ["all", L("الكل", "All")], ...PR_ST().map(s => [s[0], s[2] + " " + s[1]])];
@@ -129,17 +130,21 @@ VIEW_FN["raw/purchase"] = (m) => {
   const cnt = k => k === "all" ? P.length : k === "open" ? P.filter(isOpen).length : P.filter(p => p.status === k).length;
   m.innerHTML = `<div class="card"><h2>🛒 ${L("طلبات الشراء", "Purchase requests")} <span class="act">${canPR() ? `<button class="btn sm green" id="prNew">➕ ${L("طلب جديد", "New request")}</button><button class="btn sm" onclick="go('raw','reorder')">📉 ${L("من الأصناف تحت الحد", "From items below min")}</button>` : ""}${exportBar("pr")}</span></h2>
     <div class="chips" id="prCh">${chips.map(c => `<button class="chip ${PF.st === c[0] ? "on" : ""}" data-st="${c[0]}">${esc(c[1])}<span class="n">${cnt(c[0])}</span></button>`).join("")}</div>
-    <div class="toolbar mt"><input type="search" class="grow" id="prQ" placeholder="${L("بحث برقم الطلب أو الصنف…", "Search…")}" value="${esc(PF.q)}"></div><div id="prT"></div></div>`;
+    <div class="toolbar mt"><input type="search" class="grow" id="prQ" placeholder="${L("بحث برقم الطلب أو الصنف…", "Search…")}" value="${esc(PF.q)}">
+      <select id="prK"><option value="">${L("كل الأنواع", "All types")}</option><option value="raw" ${PF.k === "raw" ? "selected" : ""}>${L("خامات وتعبئة", "Raw & packing")}</option><option value="fg" ${PF.k === "fg" ? "selected" : ""}>${L("منتج تام", "Finished goods")}</option></select>
+      <label>${L("من", "From")} <input type="date" id="prF" value="${esc(PF.from || "")}"></label><label>${L("إلى", "To")} <input type="date" id="prTo" value="${esc(PF.to || "")}"></label>
+      <label><input type="checkbox" id="prLate" ${PF.late ? "checked" : ""}> ${L("متأخرة عن «مطلوب قبل»", "Past needed-by")}</label></div><div id="prT"></div></div>`;
   const cols = [{ k: "no", t: L("رقم الطلب", "No"), f: r => `<code>${esc(r.no)}</code>` }, { k: "date", t: L("التاريخ", "Date") }, { k: "kindN", t: L("النوع", "Type") }, { k: "n", t: L("عدد الأصناف", "Items"), n: 1, d: 0 }, { k: "items", t: L("الأصناف", "Items list") }, { k: "by", t: L("بواسطة", "By") }, { k: "stN", t: L("الحالة", "Status"), f: r => prStTag(r.status) }];
   let rows = [];
   const draw = () => {
-    rows = P.filter(p => PF.st === "all" || (PF.st === "open" ? isOpen(p) : p.status === PF.st)).filter(p => searchMatch(PF.q, p.no, ...(p.lines || []).map(l => l.item + " " + l.name)))
+    rows = P.filter(p => PF.st === "all" || (PF.st === "open" ? isOpen(p) : p.status === PF.st)).filter(p => (!PF.k || (p.kind || "raw") === PF.k) && (!PF.from || p.date >= PF.from) && (!PF.to || p.date <= PF.to) && (!PF.late || (isOpen(p) && p.needed_by && p.needed_by < today()))).filter(p => searchMatch(PF.q, p.no, ...(p.lines || []).map(l => l.item + " " + l.name)))
       .sort((a, b) => String(b.no).localeCompare(String(a.no))).map(p => ({ ...p, kindN: p.kind === "fg" ? L("منتج تام", "Finished goods") : L("خامات وتعبئة", "Raw & packing"), n: (p.lines || []).length, items: (p.lines || []).slice(0, 4).map(l => l.item).join("، ") + ((p.lines || []).length > 4 ? "…" : ""), by: p.created_by_name || "", stN: prStName(p.status) }));
     mountTable($("prT"), cols, rows, { click: r => showPR(r.id), empty: L("لا توجد طلبات شراء", "No purchase requests") });
   };
   draw();
   $$("#prCh .chip").forEach(c => c.onclick = () => { PF.st = c.dataset.st; route(true); });
   $("prQ").oninput = debounce(() => { PF.q = $("prQ").value.trim(); draw(); });
+  $("prK").onchange = () => { PF.k = $("prK").value; draw(); }; $("prF").onchange = () => { PF.from = $("prF").value; draw(); }; $("prTo").onchange = () => { PF.to = $("prTo").value; draw(); }; $("prLate").onchange = () => { PF.late = $("prLate").checked; draw(); };
   if ($("prNew")) $("prNew").onclick = () => editPR(null, "raw", []);
   wireExport(m, "pr", () => ({ title: L("طلبات الشراء", "Purchase requests"), file: "Purchase_Requests", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
@@ -152,7 +157,7 @@ function editPR(id, kind, pre) {
       <div><label>${L("مطلوب قبل", "Needed by")}</label><input type="date" id="erN" value="${esc(p.needed_by || "")}"></div>
       <div class="full"><label>${L("ملاحظات", "Notes")}</label><input id="erNo" value="${esc(p.notes || "")}"></div></div>
     <div class="tw mt"><table class="lines"><thead><tr><th>${L("الصنف", "Item")}</th><th class="n">${L("الرصيد", "Balance")}</th><th class="n">${L("الحد الأدنى", "Min")}</th><th>${L("الكمية المطلوبة", "Qty requested")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("ملاحظة", "Note")}</th><th></th></tr></thead><tbody id="erL"></tbody></table></div>
-    <div class="row mt"><select id="erAdd" style="max-width:420px"><option value="">➕ ${L("إضافة صنف…", "Add item…")}</option>${[...Store.list("materials").map(x => [x.code, x.name, x.unit]), ...productsSorted().map(x => [x.code, x.name, "K.G"])].map(x => `<option value="${esc(x[0])}">${esc(x[0])} — ${esc(x[1])}</option>`).join("")}</select></div>
+    <div class="mt"><div><input id="erAdd" class="ipk-in" placeholder="➕ ${L("اكتب كود الصنف أو الكود الإضافي أو جزء من الاسم ثم Enter…", "Type item code, extra code or name, then Enter…")}"></div></div>
     <div class="foot"><button class="btn ghost" onclick="closeDlg('dlg2')">${L("إلغاء", "Cancel")}</button><button class="btn" id="erSv">💾 ${L("حفظ", "Save")}</button><button class="btn green" id="erSend">📨 ${L("حفظ وإرسال للمشتريات", "Save & send")}</button></div>`, "wide", "dlg2");
   const drawL = () => {
     $("erL").innerHTML = p.lines.map((l, i) => `<tr><td><code>${esc(l.item)}</code> <small dir="ltr">${esc(l.name)}</small></td><td class="n">${fmt(l.bal, 2)}</td><td class="n">${fmt(l.min, 2)}</td><td><input class="q" type="number" min="0" step="any" data-q="${i}" value="${l.qty}"></td><td>${esc(l.unit)}</td><td><input data-n="${i}" value="${esc(l.note || "")}"></td><td><button class="btn xs red" data-x="${i}">✕</button></td></tr>`).join("") || `<tr><td colspan="7" class="note">${L("أضف أصنافاً", "Add items")}</td></tr>`;
@@ -161,13 +166,17 @@ function editPR(id, kind, pre) {
     $$("[data-x]", b).forEach(x => x.onclick = () => { p.lines.splice(+x.dataset.x, 1); drawL(); });
   };
   drawL();
-  $("erAdd").onchange = () => {
-    const c = $("erAdd").value; if (!c) return; $("erAdd").value = "";
-    if (p.lines.some(l => l.item === c)) return toast(L("الصنف موجود", "Already added"));
+  itemPicker($("erAdd"), allItemsForPick(), it => {
+    const c = it.code;
+    if (p.lines.some(l => l.item === c)) { toast(L("الصنف موجود", "Already added")); const q = b.querySelector(`[data-q="${p.lines.findIndex(l => l.item === c)}"]`); if (q) q.focus(); return; }
     const isP = !Store.get("materials", c) && Store.get("products", c);
     const st = isP ? S().store_fg : S().store_raw, mt = isP ? Store.get("products", c) : Store.get("materials", c);
     p.lines.push({ item: c, name: mt.name, unit: isP ? "K.G" : mt.unit, bal: round(num(balances(st).get(c)?.bal), 3), min: num(mt.min_qty), qty: num(mt.reorder_qty) || 0, note: "" }); drawL();
-  };
+    const q = b.querySelector(`[data-q="${p.lines.length - 1}"]`); if (q) { q.focus(); q.select(); }
+  });
+  // Enter في خانة الكمية يرجع لمربع البحث لإضافة الصنف التالي بسرعة
+  b.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("[data-q]")) { e.preventDefault(); $("erAdd").focus(); } });
+  setTimeout(() => $("erAdd").focus(), 100);
   const save = async (send) => {
     p.lines = p.lines.filter(l => num(l.qty) > 0);
     if (!p.lines.length) { toast(L("أدخل كمية لصنف واحد على الأقل", "Enter a quantity")); return; }

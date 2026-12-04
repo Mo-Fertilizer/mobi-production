@@ -834,3 +834,41 @@ async function boot() {
   } catch (e) { endBoot(); $("lgMsg").textContent = dbErr ? dbErr(e) : e.message; }
 }
 document.addEventListener("DOMContentLoaded", boot);
+
+/* ---------- مربع بحث لاختيار صنف بالكتابة (كود / كود إضافي / اسم) ---------- */
+// items: [{code, name, sub}] ، onPick(item) — Enter يختار أول نتيجة، والأسهم للتنقل
+function itemPicker(inp, items, onPick, o = {}) {
+  const box = document.createElement("div"); box.className = "ipk-list hidden"; (inp.closest("dialog") || document.body).appendChild(box);
+  // القائمة ثابتة فوق كل شيء (حتى لا تقصها النوافذ والجداول)، وتفتح لأعلى إن لم يكن هناك مكان بالأسفل
+  const place = () => { const r = inp.getBoundingClientRect(), below = innerHeight - r.bottom; box.style.width = Math.max(r.width, 320) + "px"; box.style.left = Math.max(8, Math.min(r.left, innerWidth - Math.max(r.width, 320) - 8)) + "px"; if (below < 220 && r.top > below) { box.style.top = ""; box.style.bottom = (innerHeight - r.top + 4) + "px"; box.style.maxHeight = Math.min(300, r.top - 12) + "px"; } else { box.style.bottom = ""; box.style.top = (r.bottom + 4) + "px"; box.style.maxHeight = Math.min(300, below - 12) + "px"; } };
+  inp.setAttribute("autocomplete", "off");
+  let hits = [], at = 0;
+  const close = () => { box.classList.add("hidden"); hits = []; };
+  const pick = it => { close(); inp.value = ""; onPick(it); };
+  const draw = () => {
+    const q = inp.value.trim();
+    if (!q && !o.showAll) { close(); return; }
+    const n = norm(q), exact = items.filter(x => norm(x.code) === n || norm(x.add_code) === n);
+    hits = [...exact, ...items.filter(x => !exact.includes(x) && searchMatch(q, x.code, x.name, x.add_code, x.sub))].slice(0, o.max || 30);
+    at = 0;
+    box.innerHTML = hits.length ? hits.map((x, i) => `<div class="ipk-i ${i === at ? "on" : ""}" data-i="${i}"><code>${esc(x.code)}</code>${x.add_code ? ` <span class="ipk-a">${esc(x.add_code)}</span>` : ""} <span dir="ltr">${esc(x.name)}</span>${x.sub ? ` <small>${esc(x.sub)}</small>` : ""}</div>`).join("") : `<div class="ipk-e">${L("لا توجد نتائج", "No matches")}</div>`;
+    box.classList.remove("hidden"); place();
+    $$(".ipk-i", box).forEach(d => d.onmousedown = e => { e.preventDefault(); pick(hits[+d.dataset.i]); });
+  };
+  const mark = () => $$(".ipk-i", box).forEach((d, i) => { d.classList.toggle("on", i === at); if (i === at) d.scrollIntoView({ block: "nearest" }); });
+  inp.addEventListener("input", draw);
+  inp.addEventListener("focus", () => { if (inp.value.trim() || o.showAll) draw(); });
+  inp.addEventListener("blur", () => setTimeout(close, 150));
+  new MutationObserver(() => { if (!document.body.contains(inp)) { box.remove(); } }).observe(document.body, { childList: true, subtree: true });
+  inp.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown") { e.preventDefault(); if (hits.length) { at = (at + 1) % hits.length; mark(); } }
+    else if (e.key === "ArrowUp") { e.preventDefault(); if (hits.length) { at = (at - 1 + hits.length) % hits.length; mark(); } }
+    else if (e.key === "Enter") { e.preventDefault(); if (!hits.length) draw(); if (hits[at]) pick(hits[at]); }
+    else if (e.key === "Escape") close();
+  });
+}
+// كل الأصناف (خامات وتعبئة ومنتجات) لمربع البحث
+const allItemsForPick = () => [
+  ...Store.list("materials").filter(x => x.active !== false).map(x => ({ code: x.code, name: x.name, add_code: addCodeOf(x.code), sub: typName(x.typ) + " • " + x.unit, kind: "mat" })),
+  ...productsSorted().map(x => ({ code: x.code, name: x.name, add_code: x.add_code || "", sub: L("منتج تام", "Finished") + (x.grp ? " • " + x.grp : ""), kind: "fg" }))
+];

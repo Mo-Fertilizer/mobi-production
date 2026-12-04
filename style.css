@@ -352,3 +352,10 @@ html.booting #login::after { content: ""; width: 54px; height: 54px; border-radi
 /* حقول التاريخ: كروم بالعربي كان يعرض «يوم/شهر/سنة» بحروف معكوسة */
 input[type=date] { direction: ltr; text-align: right; }
 input[type=date]::-webkit-datetime-edit-day-field, input[type=date]::-webkit-datetime-edit-month-field, input[type=date]::-webkit-datetime-edit-year-field, input[type=date]::-webkit-datetime-edit-text { unicode-bidi: plaintext; }
+/* مربع اختيار الصنف بالكتابة */
+.ipk-list { position: fixed; z-index: 9999; max-width: 680px; max-height: 300px; overflow: auto; background: var(--card, #fff); border: 1px solid var(--line, #cfdcdc); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.18); }
+.ipk-i { padding: 7px 10px; cursor: pointer; border-bottom: 1px solid rgba(0,0,0,.05); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ipk-i.on, .ipk-i:hover { background: rgba(28,85,150,.09); }
+.ipk-i small { color: var(--muted); } .ipk-a { color: #a37400; font-weight: 700; font-size: .85em; } .ipk-e { padding: 8px 10px; color: var(--muted); }
+.ipk-in { width: 100%; max-width: 520px; }
+.fcmp b.best { color: var(--green); } .fcmp .worst { color: var(--red); }

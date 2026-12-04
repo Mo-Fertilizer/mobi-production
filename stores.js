@@ -5,17 +5,19 @@
 const editable = () => can("m.edit") || can("m.direct");
 
 /* ============================ المنتجات ============================ */
-const CF = { q: "", g: "", view: "cards" };
+const CF = { q: "", g: "", s: "", view: "cards" };
 VIEW_FN["fg/catalog"] = (m) => {
   m.innerHTML = `<div class="card"><h2>📦 ${L("المنتجات والفورمات", "Products & formulas")} <span class="act">${editable() ? `<button class="btn sm green" onclick="editProduct()">🌱 ${L("منتج جديد بفورمته", "New product + formula")}</button>` : ""}<button class="btn sm ghost" id="cfV">${CF.view === "cards" ? "☰ " + L("جدول", "Table") : "▦ " + L("بطاقات", "Cards")}</button>${exportBar("cat")}</span></h2>
     <div class="toolbar"><input type="search" class="grow" id="cfQ" value="${esc(CF.q)}" placeholder="${L("بحث بالاسم أو الكود أو الكود الإضافي…", "Search name, code or extra code…")}">
-    <div class="chips">${["", ...GROUPS].map(g => `<button class="chip ${CF.g === g ? "on" : ""}" data-g="${g}">${g || L("الكل", "All")}<span class="n">${g ? Store.list("products").filter(p => p.grp === g).length : Store.list("products").length}</span></button>`).join("")}</div></div>
+    <div class="chips">${["", ...GROUPS].map(g => `<button class="chip ${CF.g === g ? "on" : ""}" data-g="${g}">${g || L("الكل", "All")}<span class="n">${g ? Store.list("products").filter(p => p.grp === g).length : Store.list("products").length}</span></button>`).join("")}</div>
+    <select id="cfS"><option value="">${L("كل الحالات", "All")}</option>${[["bal", L("لها رصيد", "Has balance")], ["nobal", L("بدون رصيد", "No balance")], ["noadd", L("بدون كود إضافي", "No extra code")], ["multi", L("أكثر من فورمة", "Several formulas")], ["nof", L("بدون فورمة", "No formula")], ["off", L("غير نشط", "Inactive")]].map(([k, v]) => `<option value="${k}" ${CF.s === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
     <div id="cfList"></div></div>`;
   const cols = [{ k: "grp", t: L("المجموعة", "Group"), f: r => `<span class="tag ${r.grp}">${esc(r.grp)}</span>` }, { k: "code", t: L("الكود", "Code"), f: r => `<code>${esc(r.code)}</code>` }, { k: "name", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "add_code", t: L("الكود الإضافي", "Extra code") }, { k: "pack", t: L("العبوة", "Pack") }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "nf", t: L("الفورمات", "Formulas"), n: 1, d: 0 }, { k: "store", t: L("المخزن", "Store"), c: 1 }, { k: "bal", t: L("الرصيد كجم", "Stock kg"), n: 1, d: 0 }];
   let rows = [];
   const draw = () => {
     const bal = new Map([...balances(S().store_fg), ...balances(S().store_raw)].filter(([k]) => Store.get("products", k)));
-    rows = productsSorted().filter(p => (!CF.g || p.grp === CF.g) && searchMatch(CF.q, p.code, p.name, p.add_code)).map(p => ({ ...p, nf: formulasOf(p.code).length, bal: bal.get(p.code)?.bal || 0 }));
+    const SF = { bal: r => r.bal > 0, nobal: r => !(r.bal > 0), noadd: r => !r.add_code, multi: r => r.nf > 1, nof: r => !r.nf, off: r => r.active === false };
+    rows = productsSorted().filter(p => (!CF.g || p.grp === CF.g) && searchMatch(CF.q, p.code, p.name, p.add_code)).map(p => ({ ...p, nf: formulasOf(p.code).length, bal: bal.get(p.code)?.bal || 0 })).filter(r => !CF.s || SF[CF.s](r));
     if (CF.view === "table") { mountTable($("cfList"), cols, rows, { click: r => showProduct(r.code), rowCls: r => r.active === false ? "off" : "" }); return; }
     let h = "";
     GROUPS.forEach(g => {
@@ -29,6 +31,7 @@ VIEW_FN["fg/catalog"] = (m) => {
     $$(".pcard", $("cfList")).forEach(c => c.onclick = () => showProduct(c.dataset.c));
   };
   $("cfQ").oninput = debounce(() => { CF.q = $("cfQ").value.trim(); draw(); });
+  $("cfS").onchange = () => { CF.s = $("cfS").value; draw(); };
   $$(".chip[data-g]", m).forEach(c => c.onclick = () => { CF.g = c.dataset.g; route(true); });
   $("cfV").onclick = () => { CF.view = CF.view === "cards" ? "table" : "cards"; route(true); };
   draw();
@@ -186,19 +189,22 @@ function editFormulas(code, fnoSel) {
   draw();
 }
 VIEW_FN["fg/formulas"] = (m) => {
-  let q = "";
+  let q = "", fg = "", fs = "";
   m.innerHTML = `<div class="card"><h2>🧪 ${L("الفورمات حسب المنتج", "Formulas by product")} <span class="act">${editable() ? `<button class="btn sm green" onclick="editProduct()">🌱 ${L("منتج جديد", "New product")}</button>` : ""}${exportBar("fl")}</span></h2>
-    <div class="toolbar"><input type="search" class="grow" id="flQ" placeholder="${L("بحث بالمنتج أو الصنف المستخدم في الفورمة…", "Search product or ingredient…")}"></div><div id="flList"></div>
+    <div class="toolbar"><input type="search" class="grow" id="flQ" placeholder="${L("بحث بالمنتج أو الصنف المستخدم في الفورمة…", "Search product or ingredient…")}">
+      <select id="flG"><option value="">${L("كل المجموعات", "All groups")}</option>${GROUPS.map(g => `<option>${g}</option>`).join("")}</select>
+      <select id="flS"><option value="">${L("كل الفورمات", "All formulas")}</option><option value="def">${L("الافتراضية فقط", "Default only")}</option><option value="multi">${L("منتجات لها أكثر من فورمة", "Products with several formulas")}</option><option value="norun">${L("بدون كود تشغيلة", "No run code")}</option><option value="gone">${L("بها صنف غير موجود", "Has a missing item")}</option></select></div><div id="flList"></div>
     <p class="note">${L("اضغط على أي سطر لفتح محرر الفورمات: إضافة فورمة، نسخها، تعديل الأصناف والكميات، تحديد الفورمة الافتراضية.", "Click a row to open the formula editor.")}</p></div>`;
   const cols = [{ k: "grp", t: L("المجموعة", "Group"), f: r => `<span class="tag ${r.grp}">${esc(r.grp)}</span>` }, { k: "product", t: L("المنتج", "Product"), f: r => `<code>${esc(r.product)}</code>` }, { k: "pname", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.pname)}</span>` }, { k: "fno", t: L("فورمة", "F"), c: 1 }, { k: "name", t: L("اسم الفورمة", "Formula name") }, { k: "run_code", t: L("كود التشغيلة", "Run code"), f: r => `<code>${esc(r.run_code)}</code>` }, { k: "n", t: L("أصناف", "Items"), n: 1, d: 0 }, { k: "raw", t: L("خامات كجم", "Raw kg"), n: 1, d: 1 }, { k: "pcs", t: L("تعبئة قطعة", "Pack pcs"), n: 1, d: 1 }];
   let rows = [];
   const draw = () => {
     rows = Store.list("formulas").map(f => { const p = Store.get("products", f.product) || {}; return { f, grp: p.grp, product: f.product, pname: p.name || "", fno: f.fno, name: f.name, run_code: f.run_code || f.cost_code, n: (f.lines || []).length, raw: (f.lines || []).filter(l => l.typ === "raw" && l.unit !== "PCS").reduce((a, l) => a + num(l.qty), 0), pcs: (f.lines || []).filter(l => l.unit === "PCS").reduce((a, l) => a + num(l.qty), 0) }; })
       .filter(r => searchMatch(q, r.product, r.pname, r.run_code, addCodeOf(r.product), ...(r.f.lines || []).map(l => l.item)))
+      .filter(r => (!fg || r.grp === fg) && (!fs || (fs === "def" ? (formulasOf(r.product).find(x => x.is_default) || formulasOf(r.product)[0] || {}).id === r.f.id : fs === "multi" ? formulasOf(r.product).length > 1 : fs === "norun" ? !r.run_code : (r.f.lines || []).some(l => l.typ !== "water" && !Store.get("materials", l.item) && !Store.get("products", l.item)))))
       .sort((a, b) => GROUPS.indexOf(a.grp) - GROUPS.indexOf(b.grp) || a.product.localeCompare(b.product) || a.fno - b.fno);
     mountTable($("flList"), cols, rows, { click: r => editable() ? editFormulas(r.product, r.fno) : showProduct(r.product) });
   };
-  $("flQ").oninput = debounce(() => { q = $("flQ").value.trim(); draw(); }); draw();
+  $("flQ").oninput = debounce(() => { q = $("flQ").value.trim(); draw(); }); $("flG").onchange = () => { fg = $("flG").value; draw(); }; $("flS").onchange = () => { fs = $("flS").value; draw(); }; draw();
   wireExport(m, "fl", () => ({ title: L("الفورمات", "Formulas"), file: "Formulas", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
 
@@ -206,10 +212,12 @@ VIEW_FN["fg/formulas"] = (m) => {
 const MOVE_KINDS = () => ({ opening: L("رصيد افتتاحي", "Opening balance"), receipt: L("وارد / استلام", "Receipt"), issue: L("صرف", "Issue"), adjust: L("تسوية جرد", "Count adjustment"), return: L("مرتجع", "Return"), prod_issue: L("صرف لأمر إنتاج", "Issued to order"), prod_receipt: L("استلام من الإنتاج", "Production receipt"), transfer: L("تحويل", "Transfer") });
 function itemName(code) { const m = Store.get("materials", code); if (m) return m.name; return prodName(code); }
 function stockView(m, store, isFg) {
-  let q = "", onlyNZ = false;
+  let q = "", onlyNZ = false, sg = "", ss = "";
   const title = isFg ? L("رصيد مخزن المنتج التام", "Finished goods stock") : L("رصيد مخزن الخامات ومواد التعبئة", "Raw & packing stock");
   m.innerHTML = `<div class="card"><h2>📊 ${title} (${esc(store)}) <span class="act">${isAdmin() || can("s.move") ? `<button class="btn sm green" id="stErp">🔄 ${L("تحديث الأرصدة", "Update balances")}</button>` : ""}${can("s.move") ? `<button class="btn sm" id="stMv">➕ ${L("حركة مخزنية", "Stock move")}</button><button class="btn sm ghost" id="stImp">📥 ${L("استيراد أرصدة من Excel", "Import balances")}</button>` : ""}${exportBar("st" + store)}</span></h2>
-    <div class="toolbar"><input type="search" class="grow" id="stQ" placeholder="${L("بحث بالكود أو الاسم…", "Search…")}"><label><input type="checkbox" id="stNZ"> ${L("الأصناف التي لها حركة فقط", "Only items with movement")}</label></div><div id="stList"></div>
+    <div class="toolbar"><input type="search" class="grow" id="stQ" placeholder="${L("بحث بالكود أو الاسم…", "Search…")}"><label><input type="checkbox" id="stNZ"> ${L("الأصناف التي لها حركة فقط", "Only items with movement")}</label>
+      ${isFg ? `<select id="stG"><option value="">${L("كل المجموعات", "All groups")}</option>${GROUPS.map(g => `<option>${g}</option>`).join("")}</select>` : `<select id="stG"><option value="">${L("كل الأنواع", "All types")}</option><option value="raw">${esc(typName("raw"))}</option><option value="pack">${esc(typName("pack"))}</option></select>`}
+      <select id="stS"><option value="">${L("كل الأرصدة", "All balances")}</option><option value="pos">${L("رصيد موجب", "Positive")}</option><option value="zero">${L("رصيد صفر", "Zero")}</option><option value="neg">${L("رصيد سالب", "Negative")}</option><option value="low">${L("تحت الحد الأدنى", "Below minimum")}</option>${useErp(store) ? `<option value="diff">${L("يختلف عن حركات الموقع", "Differs from site moves")}</option>` : ""}</select></div><div id="stList"></div>
     <p class="note">${isFg ? L("الأرصدة بالكيلو جرام. الاستلام يتم تلقائياً عند (تم الإنتاج) في أمر الإنتاج.", "Balances in kg; receipts are posted automatically when an order is produced.") : L("الصرف يتم تلقائياً عند (صرف الخامات) في أمر الإنتاج. أضف الرصيد الافتتاحي والوارد من زر حركة مخزنية أو استيراد Excel (عمودين: الكود، الكمية).", "Issues are automatic from orders. Add opening/receipts via Stock move or Excel import (code, qty).")}</p></div>`;
   const cols = [{ k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, ...(isFg ? [{ k: "grp", t: L("المجموعة", "Group"), f: r => r.grp ? `<span class="tag ${r.grp}">${esc(r.grp)}</span>` : "" }] : [{ k: "typ", t: L("النوع", "Type"), f: r => esc(typName(r.typ)), x: r => typName(r.typ) }]), { k: "unit", t: L("الوحدة", "Unit") }, { k: "in", t: L("وارد", "In"), n: 1, d: 2, sum: 1 }, { k: "out", t: L("منصرف", "Out"), n: 1, d: 2, sum: 1 }, { k: "bal", t: L("الرصيد", "Balance"), n: 1, d: 2, sum: 1, f: r => `<b style="color:${r.bal < 0 ? "var(--red)" : r.low ? "var(--amber)" : "inherit"}">${fmt(r.bal, 2)}</b>` }, ...(isFg ? [{ k: "packs", t: L("عبوات", "Packs"), n: 1, d: 1 }] : [{ k: "min_qty", t: L("حد الطلب", "Min"), n: 1, d: 0 }])];
   if (useErp(store)) cols.splice(cols.findIndex(c => c.k === "bal") + 1, 0, { k: "site", t: L("حسب حركات الموقع", "Per site moves"), n: 1, d: 2 });
@@ -222,10 +230,11 @@ function stockView(m, store, isFg) {
     const seen = new Set(base.map(b => b.item));
     bal.forEach((v, k) => { if (!seen.has(k)) base.push({ item: k, name: itemName(k), unit: (matOf(k) || {}).unit || "" }); });
     rows = base.map(b => { const v = bal.get(b.item) || { in: 0, out: 0, bal: 0 }; return { ...b, in: v.in, out: v.out, bal: v.bal, site: v.site ?? null, packs: b.pack_kg ? v.bal / b.pack_kg : null, low: num(b.min_qty) > 0 && v.bal < num(b.min_qty), has: !!bal.get(b.item) }; })
-      .filter(r => (!onlyNZ || r.has) && searchMatch(q, r.item, r.name, addCodeOf(r.item))).sort((a, b) => String(a.item).localeCompare(String(b.item)));
+      .filter(r => (!onlyNZ || r.has) && (!sg || (isFg ? r.grp === sg : r.typ === sg)) && (!ss || (ss === "pos" ? r.bal > 0.0005 : ss === "zero" ? Math.abs(r.bal) <= 0.0005 : ss === "neg" ? r.bal < -0.0005 : ss === "low" ? r.low : r.site != null && Math.abs(r.site - r.bal) > 0.01)) && searchMatch(q, r.item, r.name, addCodeOf(r.item))).sort((a, b) => String(a.item).localeCompare(String(b.item)));
     mountTable($("stList"), cols, rows, { click: r => moveHistory(r.item, store), total: 1, rowCls: r => r.bal < 0 ? "bad" : r.low ? "warn" : "" });
   };
   $("stQ").oninput = debounce(() => { q = $("stQ").value.trim(); draw(); }); $("stNZ").onchange = () => { onlyNZ = $("stNZ").checked; draw(); };
+  $("stG").onchange = () => { sg = $("stG").value; draw(); }; $("stS").onchange = () => { ss = $("stS").value; draw(); };
   if ($("stMv")) $("stMv").onclick = () => moveDlg(store);
   if ($("stImp")) $("stImp").onclick = () => importBalances(store);
   if ($("stErp")) $("stErp").onclick = () => importErpBalances();
@@ -236,18 +245,19 @@ function movesView(m, store) {
   const st = { q: "", k: "", from: monthStart(), to: "" };
   m.innerHTML = `<div class="card"><h2>🔁 ${L("حركات مخزن", "Movements of store")} ${esc(store)} <span class="act">${can("s.move") ? `<button class="btn sm" id="mvAdd">➕ ${L("حركة جديدة", "New move")}</button>` : ""}${exportBar("mv" + store)}</span></h2>
     <div class="toolbar"><input type="search" class="grow" id="mvQ" placeholder="${L("بحث بالصنف أو رقم الأمر أو البيان…", "Search item, order, note…")}"><select id="mvK"><option value="">${L("كل الأنواع", "All kinds")}</option>${Object.entries(MOVE_KINDS()).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+    <select id="mvD"><option value="">${L("وارد وصادر", "In & out")}</option><option value="in">${L("وارد فقط", "In only")}</option><option value="out">${L("صادر فقط", "Out only")}</option></select>
     <label>${L("من", "From")} <input type="date" id="mvF" value="${st.from}"></label><label>${L("إلى", "To")} <input type="date" id="mvT"></label></div><div id="mvList"></div></div>`;
   const cols = [{ k: "date", t: L("التاريخ", "Date") }, { k: "kind", t: L("النوع", "Kind"), f: r => `<span class="tag ${r.qty >= 0 ? "green" : "amber"}">${esc(MOVE_KINDS()[r.kind] || r.kind)}</span>`, x: r => MOVE_KINDS()[r.kind] || r.kind }, { k: "item", t: L("الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "in", t: L("وارد", "In"), n: 1, d: 3, sum: 1 }, { k: "out", t: L("منصرف", "Out"), n: 1, d: 3, sum: 1 }, { k: "ref", t: L("المرجع", "Ref"), f: r => r.ref ? `<a href="#" data-o="${esc(r.ref)}">${esc(r.ref)}</a>` : "" }, { k: "note", t: L("البيان", "Note") }, { k: "by", t: L("بواسطة", "By") }, { k: "x", t: "", f: r => can("s.move") && !String(r.kind).startsWith("prod_") ? `<button class="btn xs ghost" data-del="${esc(r.id)}">🗑️</button>` : "" }];
   let rows = [];
   const draw = () => {
-    rows = Store.list("moves").filter(x => String(x.store) === String(store) && (!st.k || x.kind === st.k) && (!st.from || x.date >= st.from) && (!st.to || x.date <= st.to))
+    rows = Store.list("moves").filter(x => String(x.store) === String(store) && (!st.k || x.kind === st.k) && (!st.d || (st.d === "in" ? x.qty > 0 : x.qty < 0)) && (!st.from || x.date >= st.from) && (!st.to || x.date <= st.to))
       .map(x => ({ ...x, name: itemName(x.item), in: x.qty > 0 ? x.qty : 0, out: x.qty < 0 ? -x.qty : 0 }))
       .filter(r => searchMatch(st.q, r.item, r.name, r.ref, r.note)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b._at).localeCompare(String(a._at)));
     mountTable($("mvList"), cols, rows, { total: 1 });
     $$("[data-o]", $("mvList")).forEach(a => a.onclick = e => { e.preventDefault(); showOrder(a.dataset.o); });
     $$("[data-del]", $("mvList")).forEach(b => b.onclick = async () => { const x = Store.get("moves", b.dataset.del); if (!await ask(L("حذف هذه الحركة؟", "Delete this move?"))) return; await Store.del("moves", x.id); await Store.log("delete", "moves", x.item, `${MOVE_KINDS()[x.kind]} ${fmt(x.qty, 3)} • ${x.date}`); draw(); });
   };
-  $("mvQ").oninput = debounce(() => { st.q = $("mvQ").value.trim(); draw(); }); $("mvK").onchange = () => { st.k = $("mvK").value; draw(); };
+  $("mvQ").oninput = debounce(() => { st.q = $("mvQ").value.trim(); draw(); }); $("mvK").onchange = () => { st.k = $("mvK").value; draw(); }; $("mvD").onchange = () => { st.d = $("mvD").value; draw(); };
   $("mvF").onchange = () => { st.from = $("mvF").value; draw(); }; $("mvT").onchange = () => { st.to = $("mvT").value; draw(); };
   if ($("mvAdd")) $("mvAdd").onclick = () => moveDlg(store);
   draw();

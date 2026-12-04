@@ -17,7 +17,8 @@ function formulaCost(f, p) {
   const lines = (f.lines || []).map(l => {
     const m = matOf(l.item) || {}, typ = l.typ || m.typ || "raw", water = typ === "water";
     const pr = water ? 0 : priceOf(l.item);
-    return { item: l.item, name: l.desc || m.name || "", typ, unit: l.unit || m.unit || "", qty: num(l.qty), price: pr, value: pr == null ? 0 : num(l.qty) * pr, missing: pr == null };
+    const gone = !water && !Store.get("materials", l.item) && !Store.get("products", l.item);
+    return { item: l.item, name: l.desc || m.name || "", typ, unit: l.unit || m.unit || "", qty: num(l.qty), price: pr, value: pr == null ? 0 : num(l.qty) * pr, missing: pr == null, gone };
   });
   const matT = lines.reduce((a, l) => a + l.value, 0), extraT = costExtraT(), t = matT + extraT, kg = t / 1000;
   const lpk = p ? litersOf(p, 1) : 0;
@@ -30,7 +31,8 @@ function costRows() {
   return productsSorted().filter(p => p.active !== false).map(p => {
     const f = defFormula(p.code), c = f ? formulaCost(f, p) : null, erp = priceOf(p.code);
     return { item: p.code, add_code: p.add_code || addCodeOf(p.code), name: p.name, grp: p.grp, pack: p.pack, pack_kg: p.pack_kg, unit: p.unit, fno: f ? f.fno : "", fname: f ? f.name : "",
-      kg: c ? c.kg : null, packC: c ? c.pack : null, t: c ? c.t : null, liter: c ? c.liter : null, miss: c ? c.missing.length : null, erp_kg: erp, diff: c && erp ? (c.kg - erp) / erp * 100 : null };
+      kg: c ? c.kg : null, packC: c ? c.pack : null, t: c ? c.t : null, liter: c ? c.liter : null, miss: c ? c.missing.length : null, gone: c ? c.lines.filter(l => l.gone).length : 0, erp_kg: erp, diff: c && erp ? (c.kg - erp) / erp * 100 : null,
+      fc: formulasOf(p.code).map(x => { const k = formulaCost(x, p); return { fno: x.fno, name: x.name, def: f && x.id === f.id, kg: k.kg, pack: k.pack, t: k.t, liter: k.liter, miss: k.missing.length }; }) };
   });
 }
 
@@ -96,7 +98,7 @@ async function importPrices() {
     $("ipGo").disabled = true;
     try {
       const at = nowIso();
-      await Store.putMany("prices", use.map(r => { const p = priceRec(r.item); return { id: r.item, item: r.item, name: r.name, store: r.store, stores: r.stores, in_site: !!known(r.item), erp_unit: r.unit, erp_cost: r.erp_cost, price: r.price, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "erp", at, report_date: parsed.date, file: file.name, by: me.full_name }; }));
+      await Store.putMany("prices", use.map(r => { const p = priceRec(r.item); return { id: r.item, item: r.item, name: r.name, store: r.store, stores: r.stores, in_site: !!known(r.item), erp_unit: r.unit, erp_cost: r.erp_cost, price: r.price, ...withHist(p, r.price, at, "erp"), src: "erp", at, report_date: parsed.date, file: file.name, by: me.full_name }; }));
       await Store.put("sync", { id: "prices", at, kept: use.length, changed: changed.length, file: file.name, report_date: parsed.date, by: me.full_name });
       await Store.log("import", "prices", file.name, `${L("تحديث الأسعار من المتكامل", "ERP price update")} • ${use.length} ${L("صنف", "items")} • ${L("تغير", "changed")} ${changed.length}`);
       closeDlg("dlg2"); toast(L("✓ تم تحديث الأسعار", "✓ Prices updated"), 4000); route(true);
@@ -161,58 +163,123 @@ function wireCodeFix(m) { $$("[data-fix]", m).forEach(bt => bt.onclick = async (
 const noCost = m => { m.innerHTML = `<div class="card"><div class="sum warn">🔒 ${L("لا تملك صلاحية عرض التكاليف والأسعار", "You can't view costs and prices")}</div></div>`; };
 
 /* ---------- شاشة أسعار الخامات ---------- */
-const CPF = { q: "", f: "all" };
+// سجل تاريخ السعر داخل سجل الصنف: hist = [{at, price, src}] — يضاف سطر فقط عند تغير السعر
+function withHist(p, price, at, src) {
+  const h = [...((p && p.hist) || (p && p.price != null ? [{ at: p.at, price: num(p.price), src: p.src || "erp" }] : []))];
+  const last = h[h.length - 1];
+  if (!last || round(num(last.price), 6) !== round(num(price), 6)) h.push({ at, price: round(num(price), 6), src });
+  const changed = !!last && round(num(last.price), 6) !== round(num(price), 6);
+  return { hist: h.slice(-120), prev: changed ? last.price : (p ? p.prev ?? null : null), prev_at: changed ? last.at : (p ? p.prev_at ?? null : null), chg_at: changed ? at : (p ? p.chg_at || null : null) };
+}
+const histOf = it => { const p = priceRec(it); return p ? (p.hist || (p.price != null ? [{ at: p.at, price: num(p.price) }] : [])) : []; };
+// السعر في تاريخ معين = آخر سعر مسجل قبل نهاية هذا اليوم
+const priceAt = (it, d) => { const h = histOf(it).filter(x => String(x.at).slice(0, 10) <= d); return h.length ? num(h[h.length - 1].price) : null; };
+
+const CPF = { q: "", f: "all", typ: "", from: "", to: "" };
 VIEW_FN["raw/prices"] = m => {
   if (!canCost()) return noCost(m);
   VIEW_LIVE = false;
   const used = new Set(); Store.list("formulas").forEach(f => (f.lines || []).forEach(l => used.add(l.item)));
-  const all = Store.list("materials").filter(x => x.typ !== "water").map(x => { const p = priceRec(x.code) || {}; return { item: x.code, name: x.name, typ: x.typ, unit: x.unit, price: p.price ?? null, erp_cost: p.erp_cost ?? null, erp_unit: p.erp_unit || "", prev: p.prev ?? null, chg: p.prev ? (num(p.price) - num(p.prev)) / num(p.prev) * 100 : null, src: p.src || "", at: p.at || "", used: used.has(x.code) }; })
-    .sort((a, b) => String(a.item).localeCompare(String(b.item)));
-  const cnt = k => k === "all" ? all.length : k === "miss" ? all.filter(r => r.price == null && r.used).length : all.filter(r => r.chg).length;
+  const pf = CPF.from, pt = CPF.to || today();
+  const all = Store.list("materials").filter(x => x.typ !== "water").map(x => {
+    const p = priceRec(x.code) || {}, cur = p.price ?? null;
+    // التغير: خلال الفترة المحددة إن وُجدت، وإلا مقارنة بالسعر السابق
+    let base = null, now = cur;
+    if (pf) { base = priceAt(x.code, addDays(pf, -1)) ?? (histOf(x.code)[0] || {}).price ?? null; now = priceAt(x.code, pt) ?? cur; }
+    else base = p.prev ?? null;
+    const chg = base && now != null && num(base) ? (num(now) - num(base)) / num(base) * 100 : null;
+    return { item: x.code, name: x.name, typ: x.typ, unit: x.unit, price: cur, erp_cost: p.erp_cost ?? null, erp_unit: p.erp_unit || "", prev: base, chg: chg && Math.abs(chg) > 0.0001 ? chg : null, src: p.src || "", at: p.at || "", used: used.has(x.code), nh: histOf(x.code).length };
+  }).sort((a, b) => String(a.item).localeCompare(String(b.item)));
+  const F = {
+    all: () => true, nop: r => r.price == null, miss: r => r.price == null && r.used, up: r => r.chg > 0, down: r => r.chg < 0, manual: r => r.src === "manual", used: r => r.used
+  };
+  const base = all.filter(r => !CPF.typ || r.typ === CPF.typ);
+  const chips = [["all", L("الكل", "All")], ["nop", "⛔ " + L("بدون سعر", "No price")], ["miss", "⚠️ " + L("بدون سعر ومستخدمة في فورمة", "No price, used in a formula")], ["up", "📈 " + L("زاد سعرها", "Price up")], ["down", "📉 " + L("نقص سعرها", "Price down")], ["manual", "✍️ " + L("أسعار يدوية", "Manual prices")], ["used", "🧪 " + L("مستخدمة في الفورمات", "Used in formulas")]];
   m.innerHTML = `<div class="card"><h2>💲 ${L("أسعار الخامات ومواد التعبئة", "Raw & packing prices")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cpImp">💲 ${L("تحديث الأسعار", "Update prices")}</button><button class="btn sm" id="cpSave" disabled>💾 ${L("حفظ الأسعار اليدوية", "Save manual prices")}</button>` : ""}${canFixCode() ? `<button class="btn sm" id="cxFix">🔁 ${L("تصحيح كود في الفورمات", "Fix a code in formulas")}</button>` : ""}<button class="btn sm ghost" onclick="go('fg','cost')">🧮 ${L("تكلفة المنتجات", "Product costs")}</button>${exportBar("cp")}</span></h2>
     ${pricesBanner()}${codeFixBanner()}
-    <div class="chips" id="cpCh">${[["all", L("الكل", "All")], ["miss", "⚠️ " + L("بدون سعر ومستخدمة في فورمة", "No price, used in a formula")], ["chg", "📈 " + L("تغير سعرها", "Price changed")]].map(c => `<button class="chip ${CPF.f === c[0] ? "on" : ""}" data-f="${c[0]}">${esc(c[1])}<span class="n">${cnt(c[0])}</span></button>`).join("")}</div>
-    <div class="toolbar mt"><input type="search" class="grow" id="cpQ" placeholder="${L("بحث بالكود أو الاسم…", "Search…")}" value="${esc(CPF.q)}"></div><div id="cpT"></div>
-    <p class="note">${L("السعر بوحدة الموقع: للكيلو للخامات، وللحبة لمواد التعبئة. سعر الطن في المتكامل يُقسم على 1000 تلقائياً. يمكنك كتابة سعر يدوي لصنف ليس له سعر في المتكامل.", "Price per site unit: per kg for raw, per piece for packing. ERP price per tonne is divided by 1000. You can type a manual price.")}</p></div>`;
+    <div class="chips" id="cpCh">${chips.map(c => `<button class="chip ${CPF.f === c[0] ? "on" : ""}" data-f="${c[0]}">${esc(c[1])}<span class="n">${base.filter(F[c[0]]).length}</span></button>`).join("")}</div>
+    <div class="toolbar mt"><input type="search" class="grow" id="cpQ" placeholder="${L("بحث بالكود أو الاسم…", "Search…")}" value="${esc(CPF.q)}">
+      <select id="cpTy"><option value="">${L("كل الأنواع", "All types")}</option>${[...new Set(all.map(r => r.typ))].map(t => `<option value="${esc(t)}" ${CPF.typ === t ? "selected" : ""}>${esc(typName(t))}</option>`).join("")}</select>
+      <label>${L("التغير من", "Change from")} <input type="date" id="cpF" value="${esc(CPF.from)}"></label><label>${L("إلى", "To")} <input type="date" id="cpT2" value="${esc(CPF.to)}"></label>
+      ${CPF.from || CPF.to ? `<button class="btn xs ghost" id="cpClr">✕ ${L("مسح الفترة", "Clear period")}</button>` : ""}</div>
+    <div id="cpT"></div>
+    <p class="note">${L("السعر بوحدة الموقع: للكيلو للخامات، وللحبة لمواد التعبئة. حدد فترة لمعرفة الزيادة أو النقص خلالها. اضغط 📈 بجانب أي صنف لعرض خط سعره.", "Price per site unit. Pick a period to see increases/decreases in it. Press 📈 next to an item for its price line.")}</p></div>`;
   const edits = new Map(); let rows = [];
   const cols = [
     { k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` },
     { k: "typN", t: L("النوع", "Type"), x: r => typName(r.typ), f: r => esc(typName(r.typ)) }, { k: "unit", t: L("الوحدة", "Unit") },
     { k: "erp_cost", t: L("سعر المتكامل", "ERP cost"), n: 1, d: 2, f: r => r.erp_cost != null ? `${fmt(r.erp_cost, 2)} <small>/ ${esc(r.erp_unit)}</small>` : "—" },
     { k: "price", t: L("سعر الوحدة", "Unit price"), n: 1, d: 4, f: r => canPrice() ? `<input class="q mini" type="number" min="0" step="any" data-pr="${esc(r.item)}" value="${r.price ?? ""}">` : r.price != null ? fmt(r.price, 4) : "—" },
-    { k: "prev", t: L("السعر السابق", "Previous"), n: 1, d: 4 },
-    { k: "chg", t: L("التغير %", "Change %"), n: 1, d: 1, f: r => r.chg ? `<b style="color:${r.chg > 0 ? "var(--red)" : "var(--green)"}">${fmt(r.chg, 1)}%</b>` : "" },
+    { k: "prev", t: pf ? L("السعر في بداية الفترة", "Price at period start") : L("السعر السابق", "Previous"), n: 1, d: 4 },
+    { k: "chg", t: L("التغير %", "Change %"), n: 1, d: 1, f: r => r.chg ? `<b style="color:${r.chg > 0 ? "var(--red)" : "var(--green)"}">${r.chg > 0 ? "▲" : "▼"} ${fmt(Math.abs(r.chg), 1)}%</b>` : "" },
     { k: "srcN", t: L("المصدر", "Source"), x: r => r.src === "erp" ? L("المتكامل", "ERP") : r.src ? L("يدوي", "Manual") : "", f: r => r.src === "erp" ? L("المتكامل", "ERP") : r.src ? `✍️ ${L("يدوي", "Manual")}` : `<span class="note">—</span>` },
-    { k: "at", t: L("آخر تحديث", "Updated"), f: r => r.at ? dt(r.at) : "", x: r => r.at ? dt(r.at) : "" }
+    { k: "at", t: L("آخر تحديث", "Updated"), f: r => r.at ? dt(r.at) : "", x: r => r.at ? dt(r.at) : "" },
+    { k: "h", t: "", noX: 1, f: r => r.nh ? `<button class="btn xs ghost" data-h="${esc(r.item)}" title="${L("خط السعر", "Price line")}">📈 ${r.nh}</button>` : "" }
   ];
   const draw = () => {
-    rows = all.filter(r => (CPF.f === "all" || (CPF.f === "miss" ? r.price == null && r.used : r.chg)) && searchMatch(CPF.q, r.item, r.name));
+    rows = base.filter(F[CPF.f] || F.all).filter(r => searchMatch(CPF.q, r.item, r.name)).sort((a, b) => CPF.f === "up" ? b.chg - a.chg : CPF.f === "down" ? a.chg - b.chg : 0);
     mountTable($("cpT"), cols, rows, { rowCls: r => r.price == null && r.used ? "warn" : "", empty: L("لا توجد أصناف", "No items") });
     $$("[data-pr]", m).forEach(i => i.oninput = () => { edits.set(i.dataset.pr, i.value === "" ? null : num(i.value)); $("cpSave").disabled = false; $("cpSave").textContent = `💾 ${L("حفظ الأسعار اليدوية", "Save manual prices")} (${edits.size})`; });
+    $$("[data-h]", m).forEach(bt => bt.onclick = () => showPriceHist(bt.dataset.h));
   };
   draw();
-  $$("#cpCh .chip").forEach(c => c.onclick = () => { CPF.f = c.dataset.f; VIEW_FN["raw/prices"](m); });
+  const re = () => VIEW_FN["raw/prices"](m);
+  $$("#cpCh .chip").forEach(c => c.onclick = () => { CPF.f = c.dataset.f; re(); });
   $("cpQ").oninput = debounce(() => { CPF.q = $("cpQ").value.trim(); draw(); });
+  $("cpTy").onchange = () => { CPF.typ = $("cpTy").value; re(); };
+  $("cpF").onchange = () => { CPF.from = $("cpF").value; re(); };
+  $("cpT2").onchange = () => { CPF.to = $("cpT2").value; re(); };
+  if ($("cpClr")) $("cpClr").onclick = () => { CPF.from = CPF.to = ""; re(); };
   if ($("cpImp")) $("cpImp").onclick = importPrices;
   wireCodeFix(m);
   if ($("cpSave")) $("cpSave").onclick = async () => {
     const at = nowIso(), put = [], del = [];
-    edits.forEach((v, it) => { const p = priceRec(it), x = Store.get("materials", it) || {}; if (v == null) { if (p) del.push(it); } else put.push({ ...(p || {}), id: it, item: it, name: x.name || "", price: v, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "manual", at, by: me.full_name }); });
+    edits.forEach((v, it) => { const p = priceRec(it), x = Store.get("materials", it) || {}; if (v == null) { if (p) del.push(it); } else put.push({ ...(p || {}), id: it, item: it, name: x.name || (p || {}).name || "", price: v, ...withHist(p, v, at, "manual"), src: "manual", at, by: me.full_name }); });
     if (put.length) await Store.putMany("prices", put);
     for (const it of del) await Store.del("prices", it);
     await Store.log("update", "prices", "manual", `${L("أسعار يدوية", "Manual prices")}: ${[...edits.keys()].join(", ")}`);
-    toast(`✓ ${L("تم حفظ الأسعار", "Prices saved")} (${edits.size})`); VIEW_FN["raw/prices"](m);
+    toast(`✓ ${L("تم حفظ الأسعار", "Prices saved")} (${edits.size})`); re();
   };
-  wireExport(m, "cp", () => ({ title: L("أسعار الخامات ومواد التعبئة", "Raw & packing prices"), sub: L("حتى تاريخ", "As of") + " " + today(), file: "Prices", cols: cols.map(c => ({ ...c, f: null })), rows }));
+  wireExport(m, "cp", () => ({ title: L("أسعار الخامات ومواد التعبئة", "Raw & packing prices"), sub: pf ? `${L("التغير من", "Change from")} ${pf} ${L("إلى", "to")} ${pt}` : L("حتى تاريخ", "As of") + " " + today(), file: "Prices", cols: cols.filter(c => !c.noX).map(c => ({ ...c, f: null })), rows }));
 };
 
+// خط سعر صنف خلال فترة
+function showPriceHist(it, from, to) {
+  const x = Store.get("materials", it) || Store.get("products", it) || {}, h = histOf(it);
+  from = from || (h[0] ? String(h[0].at).slice(0, 10) : addDays(today(), -365)); to = to || today();
+  const pts = h.filter(p => String(p.at).slice(0, 10) >= from && String(p.at).slice(0, 10) <= to);
+  const start = priceAt(it, addDays(from, -1)), first = start ?? (pts[0] || {}).price, last = pts.length ? pts[pts.length - 1].price : start;
+  const chg = first && last != null ? (last - first) / first * 100 : null;
+  const vals = pts.map(p => num(p.price)), mx = vals.length ? Math.max(...vals) : null, mn = vals.length ? Math.min(...vals) : null;
+  openDlg(`📈 ${it} — ${x.name || ""}`, `
+    <div class="toolbar"><label>${L("من", "From")} <input type="date" id="phF" value="${esc(from)}"></label><label>${L("إلى", "To")} <input type="date" id="phT" value="${esc(to)}"></label></div>
+    <div class="kpis mt">
+      <div class="kpi"><div class="l">${L("السعر في البداية", "Start price")}</div><div class="v">${first != null ? fmt(first, 4) : "—"}</div></div>
+      <div class="kpi main"><div class="l">${L("السعر في النهاية", "End price")}</div><div class="v">${last != null ? fmt(last, 4) : "—"}</div></div>
+      <div class="kpi ${chg > 0 ? "k3" : "k4"}"><div class="l">${L("مقدار التغير", "Change")}</div><div class="v">${chg != null ? (chg > 0 ? "▲ " : chg < 0 ? "▼ " : "") + fmt(Math.abs(chg), 1) + "%" : "—"}</div><div class="s">${first != null && last != null ? fmt(last - first, 4) + " / " + esc(x.unit || "K.G") : ""}</div></div>
+      <div class="kpi"><div class="l">${L("أعلى / أقل", "Max / Min")}</div><div class="v" style="font-size:1rem">${mx != null ? fmt(mx, 4) + " / " + fmt(mn, 4) : "—"}</div></div>
+    </div>
+    <div style="height:300px" class="mt"><canvas id="phC"></canvas></div>
+    <div id="phL" class="mt"></div>
+    <p class="note">${L("كل نقطة = تحديث غيّر السعر (من ملف المتكامل أو يدوياً). تاريخ الأسعار يبدأ من أول استيراد.", "Each point is an update that changed the price. History starts at the first import.")}</p>`, "wide");
+  if (pts.length && window.Chart) new Chart($("phC"), { type: "line", data: { labels: pts.map(p => String(p.at).slice(0, 10)), datasets: [{ label: `${it} / ${x.unit || "K.G"}`, data: vals, borderColor: "#1C5596", backgroundColor: "rgba(28,85,150,.12)", fill: true, tension: .25, pointRadius: 4, stepped: false }] }, options: { maintainAspectRatio: false, plugins: { legend: { display: false } } } });
+  else $("phC").parentNode.innerHTML = `<div class="sum">${L("لا توجد تغييرات في هذه الفترة", "No changes in this period")}</div>`;
+  mountTable($("phL"), [{ k: "d", t: L("التاريخ", "Date") }, { k: "price", t: L("السعر", "Price"), n: 1, d: 4 }, { k: "c", t: L("التغير %", "Change %"), n: 1, d: 1 }, { k: "srcN", t: L("المصدر", "Source") }],
+    pts.map((p, i) => { const pv = i ? pts[i - 1].price : start; return { d: dt(p.at), price: p.price, c: pv ? (p.price - pv) / pv * 100 : null, srcN: p.src === "manual" ? L("يدوي", "Manual") : L("المتكامل", "ERP") }; }).reverse(), { short: 1 });
+  $("phF").onchange = $("phT").onchange = () => showPriceHist(it, $("phF").value, $("phT").value);
+}
+
 /* ---------- شاشة تكلفة المنتجات النهائية ---------- */
-const CFq = { q: "", grp: "" };
+const CFq = { q: "", grp: "", f: "all", u: "kg" };
+const CU = () => ({ kg: [L("الكيلو", "kg"), 3], pack: [L("العبوة", "pack"), 2], t: [L("الطن", "tonne"), 2], liter: [L("اللتر", "liter"), 3] });
 VIEW_FN["fg/cost"] = m => {
   if (!canCost()) return noCost(m);
   VIEW_LIVE = false;
   const all = costRows(), grps = [...new Set(all.map(r => r.grp).filter(Boolean))];
   const withC = all.filter(r => r.kg != null), miss = all.filter(r => r.miss);
+  const maxF = Math.max(1, ...all.map(r => r.fc.length)), u = CFq.u, ud = CU()[u][1];
+  const FF = { all: () => true, miss: r => r.miss, multi: r => r.fc.length > 1, cheaper: r => r.fc.length > 1 && r.fc.some(x => !x.def && !x.miss && x.kg < r.kg - 1e-9), diff: r => r.diff != null && Math.abs(r.diff) > 10, nof: r => r.kg == null };
+  const fchips = [["all", L("الكل", "All")], ["multi", "🧪 " + L("أكثر من فورمة", "Several formulas")], ["cheaper", "💡 " + L("فورمة أرخص من الافتراضية", "Cheaper than default")], ["miss", "⚠️ " + L("ينقصها سعر", "Missing a price")], ["diff", "↕️ " + L("فرق عن المتكامل > 10%", "Diff vs ERP > 10%")], ["nof", L("بدون فورمة", "No formula")]];
   m.innerHTML = `<div class="card"><h2>🧮 ${L("تكلفة المنتجات النهائية", "Finished product costs")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cfImp">💲 ${L("تحديث الأسعار", "Update prices")}</button>` : ""}${canFixCode() ? `<button class="btn sm" id="cxFix">🔁 ${L("تصحيح كود في الفورمات", "Fix a code in formulas")}</button>` : ""}<button class="btn sm ghost" onclick="go('raw','prices')">💲 ${L("أسعار الخامات", "Raw prices")}</button>${exportBar("cf")}</span></h2>
     ${pricesBanner()}${codeFixBanner()}
     <div class="kpis">
@@ -220,7 +287,9 @@ VIEW_FN["fg/cost"] = m => {
       <div class="kpi k3"><div class="l">${L("ينقصها سعر خامة", "Missing a price")}</div><div class="v">${miss.length}</div></div>
       <div class="kpi"><div class="l">${L("تكاليف إضافية للطن", "Extra cost per tonne")}</div><div class="v">${isAdmin() ? `<input class="q mini" id="cfX" type="number" min="0" step="any" value="${costExtraT() || ""}" placeholder="0" style="width:110px">` : fmt(costExtraT(), 2)}</div><div class="s">${L("تشغيل / عمالة / كهرباء (اختياري)", "Labour / power / overhead (optional)")}</div></div>
     </div>
-    <div class="toolbar mt"><input type="search" class="grow" id="cfQ" placeholder="${L("بحث بالكود أو الاسم أو الكود الإضافي…", "Search…")}" value="${esc(CFq.q)}"><select id="cfG"><option value="">${L("كل المجموعات", "All groups")}</option>${grps.map(g => `<option ${CFq.grp === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
+    <div class="chips mt" id="cfCh">${fchips.map(c => `<button class="chip ${CFq.f === c[0] ? "on" : ""}" data-f="${c[0]}">${esc(c[1])}<span class="n">${all.filter(r => (!CFq.grp || r.grp === CFq.grp) && FF[c[0]](r)).length}</span></button>`).join("")}</div>
+    <div class="toolbar mt"><input type="search" class="grow" id="cfQ" placeholder="${L("بحث بالكود أو الاسم أو الكود الإضافي…", "Search…")}" value="${esc(CFq.q)}"><select id="cfG"><option value="">${L("كل المجموعات", "All groups")}</option>${grps.map(g => `<option ${CFq.grp === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>
+      <label>${L("مقارنة الفورمات بتكلفة", "Compare formulas per")} <select id="cfU">${Object.entries(CU()).map(([k, v]) => `<option value="${k}" ${u === k ? "selected" : ""}>${esc(v[0])}</option>`).join("")}</select></label></div>
     <div id="cfT"></div>
     <p class="note">${L("التكلفة محسوبة من الفورمة الافتراضية لكل منتج: كمية كل خامة ومادة تعبئة لكل طن × سعرها. اضغط على أي منتج لعرض تفاصيل التكلفة واختيار فورمة أخرى. «تكلفة المتكامل» هي سعر تكلفة المنتج التام في تقرير الأرصدة للمقارنة.", "Cost from each product's default formula: qty per tonne × price. Click a product for the breakdown. “ERP cost” is the finished-goods cost in the ERP report, for comparison.")}</p></div>`;
   let rows = [];
@@ -228,25 +297,34 @@ VIEW_FN["fg/cost"] = m => {
     { k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "add_code", t: L("الكود الإضافي", "Extra code") },
     { k: "name", t: L("المنتج", "Product"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "grp", t: L("المجموعة", "Group") },
     { k: "fno", t: L("الفورمة", "Formula"), c: 1 },
+    // مقارنة كل فورمات المنتج جنباً إلى جنب بالوحدة المختارة — الأخضر الأرخص والأحمر الأغلى
+    ...Array.from({ length: maxF }, (_, i) => ({ k: "f" + (i + 1), t: `${L("فورمة", "Formula")} ${i + 1} / ${CU()[u][0]}`, n: 1, d: ud, x: r => { const v = r.fc[i]; return v ? v[u] : null; },
+      f: r => { const v = r.fc[i]; if (!v || v[u] == null) return ""; const vs = r.fc.filter(z => !z.miss).map(z => z[u]).filter(z => z != null), best = Math.min(...vs), worst = Math.max(...vs);
+        return `<span class="${v.miss ? "" : vs.length > 1 && v[u] === best ? "best" : vs.length > 1 && v[u] === worst ? "worst" : ""}" title="${esc(v.name || "")}">${!v.miss && vs.length > 1 && v[u] === best ? "🟢 " : ""}<b>${fmt(v[u], ud)}</b>${v.def ? ` <small>★</small>` : ""}${v.miss ? ` <small class="worst">⚠${v.miss}</small>` : ""}</span>`; } })),
+    ...(maxF > 1 ? [{ k: "save", t: L("الوفر بأرخص فورمة", "Saving with cheapest"), n: 1, d: ud, x: r => { const vs = r.fc.filter(z => !z.miss).map(z => z[u]).filter(z => z != null); return vs.length > 1 ? Math.max(...vs) - Math.min(...vs) : null; },
+      f: r => { const vs = r.fc.filter(z => !z.miss).map(z => z[u]).filter(z => z != null); if (vs.length < 2) return ""; const d = Math.max(...vs) - Math.min(...vs), b = r.fc.find(z => !z.miss && z[u] === Math.min(...vs)); return `${fmt(d, ud)} <small>(${fmt(d / Math.max(...vs) * 100, 1)}%) → ${L("ف", "F")}${b.fno}</small>`; } }] : []),
     { k: "kg", t: L("تكلفة الكيلو", "Cost / kg"), n: 1, d: 3, f: r => r.kg != null ? `<b>${fmt(r.kg, 3)}</b>` : "—" },
     { k: "packC", t: L("تكلفة العبوة", "Cost / pack"), n: 1, d: 2, f: r => r.packC != null ? `<b>${fmt(r.packC, 2)}</b><br><small>${esc(r.pack || "")}</small>` : "—" },
     { k: "liter", t: L("تكلفة اللتر", "Cost / liter"), n: 1, d: 3, f: r => r.liter != null ? fmt(r.liter, 3) : "" },
     { k: "t", t: L("تكلفة الطن", "Cost / tonne"), n: 1, d: 2 },
     { k: "erp_kg", t: L("تكلفة المتكامل / كجم", "ERP cost / kg"), n: 1, d: 3 },
     { k: "diff", t: L("الفرق %", "Diff %"), n: 1, d: 1, f: r => r.diff != null ? `<span style="color:${Math.abs(r.diff) > 10 ? "var(--red)" : "inherit"}">${fmt(r.diff, 1)}%</span>` : "" },
-    { k: "miss", t: L("أسعار ناقصة", "Missing prices"), n: 1, d: 0, f: r => r.miss ? `<span class="tag ro-low">⚠️ ${r.miss}</span>` : r.kg != null ? "✓" : `<span class="note">${L("لا فورمة", "No formula")}</span>` }
+    { k: "miss", t: L("أسعار ناقصة", "Missing prices"), n: 1, d: 0, f: r => r.miss ? `<span class="tag ro-low">⚠️ ${r.miss}</span>` : r.kg != null ? "✓" : `<span class="note">${L("لا فورمة", "No formula")}</span>` },
   ];
   const draw = () => {
-    rows = all.filter(r => (!CFq.grp || r.grp === CFq.grp) && searchMatch(CFq.q, r.item, r.name, r.add_code));
+    rows = all.filter(r => (!CFq.grp || r.grp === CFq.grp) && (FF[CFq.f] || FF.all)(r) && searchMatch(CFq.q, r.item, r.name, r.add_code));
     mountTable($("cfT"), cols, rows, { click: r => showCost(r.item), rowCls: r => r.miss ? "warn" : "", empty: L("لا توجد منتجات", "No products") });
+    $("cfT").classList.add("fcmp");
   };
   draw();
   $("cfQ").oninput = debounce(() => { CFq.q = $("cfQ").value.trim(); draw(); });
-  $("cfG").onchange = () => { CFq.grp = $("cfG").value; draw(); };
+  $("cfG").onchange = () => { CFq.grp = $("cfG").value; VIEW_FN["fg/cost"](m); };
+  $("cfU").onchange = () => { CFq.u = $("cfU").value; VIEW_FN["fg/cost"](m); };
+  $$("#cfCh .chip").forEach(c => c.onclick = () => { CFq.f = c.dataset.f; VIEW_FN["fg/cost"](m); });
   if ($("cfImp")) $("cfImp").onclick = importPrices;
   wireCodeFix(m);
   if ($("cfX")) $("cfX").onchange = async () => { await Store.put("settings", { ...S(), id: "main", cost_extra_t: num($("cfX").value) }); await Store.log("update", "settings", "cost_extra_t", `${L("تكاليف إضافية للطن", "Extra cost per tonne")}: ${num($("cfX").value)}`); toast(L("✓ تم الحفظ", "✓ Saved")); VIEW_FN["fg/cost"](m); };
-  wireExport(m, "cf", () => ({ title: L("تكلفة المنتجات النهائية", "Finished product costs"), sub: L("حتى تاريخ", "As of") + " " + today(), file: "Product_Costs", cols: cols.map(c => ({ ...c, f: null })), rows, landscape: true }));
+  wireExport(m, "cf", () => ({ title: L("تكلفة المنتجات النهائية", "Finished product costs"), sub: L("حتى تاريخ", "As of") + " " + today(), file: "Product_Costs", cols: cols.map(c => ({ ...c, f: null })), rows: rows.map(r => ({ ...r, ...Object.fromEntries(Array.from({ length: maxF }, (_, i) => ["f" + (i + 1), r.fc[i] ? r.fc[i][u] : null])) })), landscape: true }));
 };
 
 function costDocHtml(p, f, c) {
@@ -276,10 +354,21 @@ function showCost(code, fno) {
       ${erp ? `<div class="kpi"><div class="l">${L("تكلفة المتكامل / كجم", "ERP cost / kg")}</div><div class="v">${fmt(erp, 3)}</div><div class="s">${L("الفرق", "Diff")} ${fmt((c.kg - erp) / erp * 100, 1)}%</div></div>` : ""}
     </div>
     ${c.missing.length ? `<div class="sum warn">⚠️ ${L("أصناف بدون سعر محسوبة صفراً", "Items without a price counted as zero")}: ${c.missing.map(l => `<code>${esc(l.item)}</code>`).join(" ")} — <a href="#raw/prices" onclick="closeDlg()">${L("إضافة سعر", "Add price")}</a></div>` : ""}
-    <div id="scL" class="mt"></div>`, "wide");
+    ${fs.length > 1 ? `<h3 class="mt">${L("مقارنة الفورمات", "Formula comparison")}</h3><div id="scC"></div>` : ""}
+    <h3 class="mt">${L("تفاصيل الفورمة", "Formula breakdown")} ${f.fno}</h3><div id="scL"></div>`, "wide");
   const cols = [{ k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الصنف", "Item"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "qty", t: L("الكمية للطن", "Qty / tonne"), n: 1, d: 3 }, { k: "unit", t: L("الوحدة", "Unit") },
-    { k: "price", t: L("سعر الوحدة", "Unit price"), n: 1, d: 4, f: r => r.typ === "water" ? "—" : r.missing ? `<span class="tag ro-low">${L("بدون سعر", "No price")}</span>` : fmt(r.price, 4) }, { k: "value", t: L("القيمة للطن", "Value / tonne"), n: 1, d: 2, sum: 1 }, { k: "share", t: "%", n: 1, d: 1 }];
+    { k: "price", t: L("سعر الوحدة", "Unit price"), n: 1, d: 4, f: r => r.typ === "water" ? "—" : r.gone ? `<span class="tag ro-out">⛔ ${L("صنف محذوف", "Deleted item")}</span>` : r.missing ? `<span class="tag ro-low">${L("بدون سعر", "No price")}</span>` : fmt(r.price, 4) }, { k: "value", t: L("القيمة للطن", "Value / tonne"), n: 1, d: 2, sum: 1 }, { k: "share", t: "%", n: 1, d: 1 }];
   mountTable($("scL"), cols, c.lines, { total: 1 });
+  if (fs.length > 1) {
+    const cmp = fs.map(x => { const k = formulaCost(x, p); return { fno: x.fno, name: x.name || "", kg: k.kg, pack: k.pack, liter: k.liter, t: k.t, miss: k.missing.length, def: x.id === (defFormula(code) || {}).id }; });
+    const ok = cmp.filter(x => !x.miss), best = ok.length ? Math.min(...ok.map(x => x.kg)) : null;
+    cmp.forEach(x => x.vs = best && !x.miss ? (x.kg - best) / best * 100 : null);
+    mountTable($("scC"), [{ k: "fno", t: L("الفورمة", "Formula"), f: r => `<b>${r.fno}</b>${r.def ? " ★" : ""}${String(r.fno) === String(f.fno) ? " 👁" : ""}` }, { k: "name", t: L("الاسم", "Name") },
+      { k: "kg", t: L("تكلفة الكيلو", "Cost / kg"), n: 1, d: 3, f: r => `<b style="color:${!r.miss && r.kg === best ? "var(--green)" : "inherit"}">${!r.miss && r.kg === best ? "🟢 " : ""}${fmt(r.kg, 3)}</b>${r.miss ? ` <small style="color:var(--red)">(${L("غير مكتملة", "incomplete")})</small>` : ""}` },
+      ...(p.pack_kg ? [{ k: "pack", t: `${L("تكلفة العبوة", "Cost / pack")} (${p.pack || ""})`, n: 1, d: 2 }] : []), ...(cmp[0].liter != null ? [{ k: "liter", t: L("تكلفة اللتر", "Cost / liter"), n: 1, d: 3 }] : []),
+      { k: "t", t: L("تكلفة الطن", "Cost / tonne"), n: 1, d: 2 }, { k: "vs", t: L("أغلى من الأرخص بـ", "Above cheapest"), n: 1, d: 1, f: r => r.miss ? "⚠" : r.vs ? `+${fmt(r.vs, 1)}%` : "—" },
+      { k: "miss", t: L("أسعار ناقصة", "Missing"), n: 1, d: 0, f: r => r.miss ? `<span class="tag ro-low">⚠️ ${r.miss}</span>` : "✓" }], cmp, { click: r => showCost(code, r.fno) });
+  }
   $("scF").onchange = () => showCost(code, $("scF").value);
   const file = `Cost_${code}_F${f.fno}`;
   $$("[data-a]", b).forEach(x => x.onclick = () => {
