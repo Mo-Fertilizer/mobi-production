@@ -61,7 +61,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -230,9 +230,9 @@ function applyApproval(o, note) {
    ===================================================================== */
 let me = null;
 const PERM_TREE = () => [
-  [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
+  [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.cost", L("التكاليف وأسعار الخامات", "Costs & prices")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
   [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
-  [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")], ["s.min", L("تحديد الحد الأدنى للطلب", "Set reorder levels")], ["s.purchase", L("إنشاء ومتابعة طلبات الشراء", "Create purchase requests")]]],
+  [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")], ["s.min", L("تحديد الحد الأدنى للطلب", "Set reorder levels")], ["s.purchase", L("إنشاء ومتابعة طلبات الشراء", "Create purchase requests")], ["s.price", L("تحديث أسعار الخامات", "Update prices")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
 ];
 const isAdmin = () => me && me.role === "admin";
@@ -378,8 +378,8 @@ let VIEW_LIVE = true;
 const VIEWS = () => [
   { id: "home", ic: "🌿", t: L("لوحة المتابعة", "Dashboard"), p: "v.home" },
   { id: "prod", ic: "🏭", t: L("الإنتاج", "Production"), p: "v.prod", subs: [["orders", L("أوامر الإنتاج ومراحل التنفيذ", "Orders & stages")], ["new", L("➕ أمر إنتاج جديد", "➕ New order")], ["plan", L("حاسبة الاحتياج", "Requirement calculator")], ["runs", L("التشغيلات النمطية (المتكامل)", "Standard runs (ERP)")], ["rep", L("تقارير الإنتاج", "Production reports")]] },
-  { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
-  { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["purchase", L("طلبات الشراء", "Purchase requests")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
+  { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["cost", L("تكلفة المنتجات", "Product costs")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
+  { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["purchase", L("طلبات الشراء", "Purchase requests")], ["prices", L("أسعار الخامات", "Prices")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
   { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
   { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
@@ -432,7 +432,7 @@ function route(keepScroll) {
   if (V.id === "admin" && !isAdmin()) s = "log";
   $("tabs").innerHTML = views.map(x => `<button data-v="${x.id}" class="${x.id === V.id ? "on" : ""}"><span class="tab-ic">${x.ic}</span> ${esc(x.t)}<span class="badge"></span></button>`).join("");
   $$("#tabs button").forEach(b => b.onclick = () => go(b.dataset.v));
-  const subs = (V.subs || []).filter(x => V.id !== "admin" || isAdmin() || x[0] === "log");
+  const subs = (V.subs || []).filter(x => (V.id !== "admin" || isAdmin() || x[0] === "log") && (!["cost", "prices"].includes(x[0]) || isAdmin() || can("v.cost")));
   $("subtabs").innerHTML = subs.map(x => `<button data-s="${x[0]}" class="${x[0] === s ? "on" : ""}">${esc(x[1])}${x[0] === "approvals" ? '<span class="badge" id="apBadge"></span>' : ""}</button>`).join("");
   $$("#subtabs button").forEach(b => b.onclick = () => go(V.id, b.dataset.s));
   paintBadges();

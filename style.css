@@ -349,3 +349,6 @@ input.q.mini { width: 96px; padding: 4px 6px; }
 html.booting #loginForm { display: none; }
 html.booting #login::after { content: ""; width: 54px; height: 54px; border-radius: 50%; border: 5px solid rgba(255,255,255,.35); border-top-color: var(--green, #2e7d32); animation: bootspin .8s linear infinite; position: relative; z-index: 2; }
 @keyframes bootspin { to { transform: rotate(360deg); } }
+/* حقول التاريخ: كروم بالعربي كان يعرض «يوم/شهر/سنة» بحروف معكوسة */
+input[type=date] { direction: ltr; text-align: right; }
+input[type=date]::-webkit-datetime-edit-day-field, input[type=date]::-webkit-datetime-edit-month-field, input[type=date]::-webkit-datetime-edit-year-field, input[type=date]::-webkit-datetime-edit-text { unicode-bidi: plaintext; }

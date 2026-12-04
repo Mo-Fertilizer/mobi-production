@@ -1,0 +1,227 @@
+"use strict";
+/* =====================================================================
+   أسعار الخامات وتكلفة المنتجات النهائية
+   - مصدر الأسعار: تقرير المتكامل «أرصدة المخازن _ كمية / قيمة» (نوع الرصيد: آخر ترحيل) ← زر Excel ← ملف CSV
+   - سجل prices: {id: كود الصنف, item, name, store, erp_unit, erp_cost (سعر المتكامل لوحدته), price (سعر وحدة الموقع: كجم أو حبة),
+                  prev (السعر السابق), src: "erp"|"manual", at, report_date, by}
+   - تكلفة المنتج للطن = Σ (كمية الخامة في الفورمة لكل 1000 كجم × سعر وحدتها) + تكاليف إضافية للطن (من الإعدادات)
+   ===================================================================== */
+const canCost = () => isAdmin() || can("v.cost");
+const canPrice = () => isAdmin() || can("s.price");
+const priceRec = item => Store.get("prices", item);
+const priceOf = item => { const p = priceRec(item); return p && p.price != null ? num(p.price) : null; };
+const costExtraT = () => num(S().cost_extra_t);
+
+// تكلفة فورمة: لكل سطر الكمية للطن والسعر والقيمة
+function formulaCost(f, p) {
+  const lines = (f.lines || []).map(l => {
+    const m = matOf(l.item) || {}, typ = l.typ || m.typ || "raw", water = typ === "water";
+    const pr = water ? 0 : priceOf(l.item);
+    return { item: l.item, name: l.desc || m.name || "", typ, unit: l.unit || m.unit || "", qty: num(l.qty), price: pr, value: pr == null ? 0 : num(l.qty) * pr, missing: pr == null };
+  });
+  const matT = lines.reduce((a, l) => a + l.value, 0), extraT = costExtraT(), t = matT + extraT, kg = t / 1000;
+  const lpk = p ? litersOf(p, 1) : 0;
+  lines.forEach(l => l.share = t ? l.value / t * 100 : 0);
+  return { lines, matT, extraT, t, kg, pack: p && num(p.pack_kg) ? kg * num(p.pack_kg) : null, liter: lpk ? kg / lpk : null, missing: lines.filter(l => l.missing) };
+}
+const defFormula = code => formulasOf(code).find(x => x.is_default) || formulasOf(code)[0];
+
+function costRows() {
+  return productsSorted().filter(p => p.active !== false).map(p => {
+    const f = defFormula(p.code), c = f ? formulaCost(f, p) : null, erp = priceOf(p.code);
+    return { item: p.code, add_code: p.add_code || addCodeOf(p.code), name: p.name, grp: p.grp, pack: p.pack, pack_kg: p.pack_kg, unit: p.unit, fno: f ? f.fno : "", fname: f ? f.name : "",
+      kg: c ? c.kg : null, packC: c ? c.pack : null, t: c ? c.t : null, liter: c ? c.liter : null, miss: c ? c.missing.length : null, erp_kg: erp, diff: c && erp ? (c.kg - erp) / erp * 100 : null };
+  });
+}
+
+/* ---------- استيراد الأسعار من تقرير «أرصدة المخازن كمية / قيمة» ---------- */
+function parseValueReport(rows) {
+  let store = null, head = null, date = "";
+  const out = [];
+  rows.forEach(r => {
+    const c = r.map(cleanCell);
+    const di = c.findIndex(x => /حتى\s*تاريخ|في\s*تاريخ/.test(x)); if (di >= 0 && c[di + 1]) date = c[di + 1];
+    const si = c.findIndex(x => /^كود\s*المخزن/.test(x)); if (si >= 0) { store = c[si + 1]; return; }
+    if (/^كود\s*الصنف$/.test(c[0])) { head = { add: c.findIndex(x => /ال?[اإ]?ضاف/.test(x)), name: c.findIndex(x => /اسم\s*الصنف/.test(x)), unit: c.findIndex(x => /^الوحدة/.test(x)), qty: c.findIndex(x => /رصيد/.test(x)), cost: c.findIndex(x => /سعر\s*التكلفة|التكلفة/.test(x)), val: c.findIndex(x => /^القيمة/.test(x)) }; return; }
+    if (!store || !head || !c[0] || /^[اإ]جمال/.test(c[2] || "")) return;
+    const n = i => i >= 0 ? Number(String(c[i] || "").replace(/,/g, "")) : NaN;
+    const cost = n(head.cost), unit = c[head.unit] || "";
+    if (!unit || !isFinite(cost)) return;
+    out.push({ store, item: c[0], add_code: head.add >= 0 ? c[head.add] : "", name: c[head.name] || "", unit, qty: n(head.qty), erp_cost: cost, value: n(head.val) });
+  });
+  return { date, rows: out };
+}
+async function importPrices() {
+  if (!canPrice()) return toast(L("لا تملك صلاحية تحديث الأسعار", "No permission"));
+  const file = await pickFile(".csv,.txt,.xlsx,.xls"); if (!file) return;
+  let parsed;
+  try { parsed = parseValueReport(await readErpTable(file)); } catch (e) { return toast("⚠ " + e.message, 5000); }
+  if (!parsed.rows.length) return toast(L("الملف ليس تقرير «أرصدة المخازن _ كمية / قيمة» أو لا يحتوي أصنافاً", "Not a store quantity/value report"), 6000);
+  const known = c => Store.get("products", c) || Store.get("materials", c);
+  // سعر وحدة الموقع = سعر وحدة المتكامل ÷ (عدد وحدات الموقع في وحدة المتكامل) — طن ÷1000، عبوة/سطل ÷ وزن العبوة
+  const keep = parsed.rows.filter(r => known(r.item)).map(r => { const f = erpToSite(r.item, r.unit, 1) || 1; return { ...r, price: round(r.erp_cost / f, 6) }; });
+  const skip = parsed.rows.filter(r => !known(r.item));
+  const noPrice = keep.filter(r => !(r.erp_cost > 0));
+  const use = keep.filter(r => r.erp_cost > 0);
+  const changed = use.filter(r => { const p = priceRec(r.item); return !p || round(num(p.price), 4) !== round(r.price, 4); });
+  const unit = it => (Store.get("materials", it) || {}).unit || "K.G";
+  openDlg(`💲 ${L("تحديث الأسعار من المتكامل", "Update prices from the ERP")}`, `
+    <p class="note">${esc(file.name)}${parsed.date ? ` • ${L("حتى تاريخ", "As of")} <b>${esc(parsed.date)}</b>` : ""} • ${L("سعر التكلفة حسب آخر ترحيل", "Cost price as of last posting")}</p>
+    <div class="kpis">
+      <div class="kpi main"><div class="l">${L("أصناف بأسعار", "Items with prices")}</div><div class="v">${use.length}</div></div>
+      <div class="kpi k4"><div class="l">${L("أسعار تغيرت", "Changed")}</div><div class="v">${changed.length}</div></div>
+      <div class="kpi k3"><div class="l">${L("سعرها صفر (تجاهل)", "Zero cost (ignored)")}</div><div class="v">${noPrice.length}</div></div>
+      <div class="kpi"><div class="l">${L("ليست في الموقع (تجاهل)", "Not in site (ignored)")}</div><div class="v">${skip.length}</div></div>
+    </div>
+    <div class="tw mt" style="max-height:340px;overflow:auto"><table><thead><tr><th>${L("الصنف", "Item")}</th><th>${L("سعر المتكامل", "ERP cost")}</th><th>${L("سعر وحدة الموقع", "Site unit price")}</th><th>${L("السابق", "Previous")}</th><th>${L("التغير", "Change")}</th></tr></thead><tbody>
+      ${changed.slice(0, 250).map(r => { const p = priceRec(r.item), pv = p ? num(p.price) : null, ch = pv ? (r.price - pv) / pv * 100 : null; return `<tr><td><code>${esc(r.item)}</code> <small dir="ltr">${esc(r.name)}</small></td><td class="n">${fmt(r.erp_cost, 2)} / ${esc(r.unit)}</td><td class="n"><b>${fmt(r.price, 4)}</b> / ${esc(unit(r.item))}</td><td class="n">${pv != null ? fmt(pv, 4) : "—"}</td><td class="n" style="color:${ch > 0 ? "var(--red)" : "var(--green)"}">${ch != null ? fmt(ch, 1) + "%" : L("جديد", "new")}</td></tr>`; }).join("") || `<tr><td colspan="5" class="note">${L("لا يوجد تغيير عن آخر تحديث", "No change since last update")}</td></tr>`}
+    </tbody></table></div>
+    ${skip.length ? `<details class="mt"><summary style="cursor:pointer">${L("أصناف في الملف وليست في الموقع", "Items not in the site")} (${skip.length})</summary>${skip.map(r => `<div><code>${esc(r.item)}</code> <span dir="ltr">${esc(r.name)}</span> — ${fmt(r.erp_cost, 2)} / ${esc(r.unit)}</div>`).join("")}</details>` : ""}
+    <div class="foot"><button class="btn ghost" onclick="closeDlg('dlg2')">${L("إلغاء", "Cancel")}</button><button class="btn green" id="ipGo">💲 ${L("تأكيد تحديث الأسعار", "Confirm update")}</button></div>`, "mid", "dlg2");
+  $("ipGo").onclick = async () => {
+    $("ipGo").disabled = true;
+    try {
+      const at = nowIso();
+      await Store.putMany("prices", use.map(r => { const p = priceRec(r.item); return { id: r.item, item: r.item, name: r.name, store: r.store, erp_unit: r.unit, erp_cost: r.erp_cost, price: r.price, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "erp", at, report_date: parsed.date, file: file.name, by: me.full_name }; }));
+      await Store.put("sync", { id: "prices", at, kept: use.length, changed: changed.length, file: file.name, report_date: parsed.date, by: me.full_name });
+      await Store.log("import", "prices", file.name, `${L("تحديث الأسعار من المتكامل", "ERP price update")} • ${use.length} ${L("صنف", "items")} • ${L("تغير", "changed")} ${changed.length}`);
+      closeDlg("dlg2"); toast(L("✓ تم تحديث الأسعار", "✓ Prices updated"), 4000); route(true);
+    } catch (e) { $("ipGo").disabled = false; toast("⚠ " + (e.message || e), 5000); }
+  };
+}
+function pricesBanner() {
+  const s = Store.get("sync", "prices");
+  if (!s) return `<div class="sum warn">💲 ${L("لم يتم استيراد أسعار بعد — صدّر تقرير «أرصدة المخازن _ كمية / قيمة» (آخر ترحيل، مخزن 11 إلى 12) من المتكامل بزر Excel ثم اضغط «تحديث الأسعار».", "No prices yet — export the ERP “store balances qty/value” report and press “Update prices”.")}</div>`;
+  const days = (Date.now() - new Date(s.at).getTime()) / 864e5;
+  return `<div class="sum ${days > 31 ? "warn" : "ok"}">💲 ${L("آخر تحديث للأسعار", "Prices last updated")}: <b>${dt(s.at)}</b> • ${s.kept} ${L("صنف", "items")} • ${esc(s.by || "")}${s.report_date ? ` • ${L("تقرير حتى", "report as of")} ${esc(s.report_date)}` : ""}</div>`;
+}
+const noCost = m => { m.innerHTML = `<div class="card"><div class="sum warn">🔒 ${L("لا تملك صلاحية عرض التكاليف والأسعار", "You can't view costs and prices")}</div></div>`; };
+
+/* ---------- شاشة أسعار الخامات ---------- */
+const CPF = { q: "", f: "all" };
+VIEW_FN["raw/prices"] = m => {
+  if (!canCost()) return noCost(m);
+  VIEW_LIVE = false;
+  const used = new Set(); Store.list("formulas").forEach(f => (f.lines || []).forEach(l => used.add(l.item)));
+  const all = Store.list("materials").filter(x => x.typ !== "water").map(x => { const p = priceRec(x.code) || {}; return { item: x.code, name: x.name, typ: x.typ, unit: x.unit, price: p.price ?? null, erp_cost: p.erp_cost ?? null, erp_unit: p.erp_unit || "", prev: p.prev ?? null, chg: p.prev ? (num(p.price) - num(p.prev)) / num(p.prev) * 100 : null, src: p.src || "", at: p.at || "", used: used.has(x.code) }; })
+    .sort((a, b) => String(a.item).localeCompare(String(b.item)));
+  const cnt = k => k === "all" ? all.length : k === "miss" ? all.filter(r => r.price == null && r.used).length : all.filter(r => r.chg).length;
+  m.innerHTML = `<div class="card"><h2>💲 ${L("أسعار الخامات ومواد التعبئة", "Raw & packing prices")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cpImp">💲 ${L("تحديث الأسعار", "Update prices")}</button><button class="btn sm" id="cpSave" disabled>💾 ${L("حفظ الأسعار اليدوية", "Save manual prices")}</button>` : ""}<button class="btn sm ghost" onclick="go('fg','cost')">🧮 ${L("تكلفة المنتجات", "Product costs")}</button>${exportBar("cp")}</span></h2>
+    ${pricesBanner()}
+    <div class="chips" id="cpCh">${[["all", L("الكل", "All")], ["miss", "⚠️ " + L("بدون سعر ومستخدمة في فورمة", "No price, used in a formula")], ["chg", "📈 " + L("تغير سعرها", "Price changed")]].map(c => `<button class="chip ${CPF.f === c[0] ? "on" : ""}" data-f="${c[0]}">${esc(c[1])}<span class="n">${cnt(c[0])}</span></button>`).join("")}</div>
+    <div class="toolbar mt"><input type="search" class="grow" id="cpQ" placeholder="${L("بحث بالكود أو الاسم…", "Search…")}" value="${esc(CPF.q)}"></div><div id="cpT"></div>
+    <p class="note">${L("السعر بوحدة الموقع: للكيلو للخامات، وللحبة لمواد التعبئة. سعر الطن في المتكامل يُقسم على 1000 تلقائياً. يمكنك كتابة سعر يدوي لصنف ليس له سعر في المتكامل.", "Price per site unit: per kg for raw, per piece for packing. ERP price per tonne is divided by 1000. You can type a manual price.")}</p></div>`;
+  const edits = new Map(); let rows = [];
+  const cols = [
+    { k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.name)}</span>` },
+    { k: "typN", t: L("النوع", "Type"), x: r => typName(r.typ), f: r => esc(typName(r.typ)) }, { k: "unit", t: L("الوحدة", "Unit") },
+    { k: "erp_cost", t: L("سعر المتكامل", "ERP cost"), n: 1, d: 2, f: r => r.erp_cost != null ? `${fmt(r.erp_cost, 2)} <small>/ ${esc(r.erp_unit)}</small>` : "—" },
+    { k: "price", t: L("سعر الوحدة", "Unit price"), n: 1, d: 4, f: r => canPrice() ? `<input class="q mini" type="number" min="0" step="any" data-pr="${esc(r.item)}" value="${r.price ?? ""}">` : r.price != null ? fmt(r.price, 4) : "—" },
+    { k: "prev", t: L("السعر السابق", "Previous"), n: 1, d: 4 },
+    { k: "chg", t: L("التغير %", "Change %"), n: 1, d: 1, f: r => r.chg ? `<b style="color:${r.chg > 0 ? "var(--red)" : "var(--green)"}">${fmt(r.chg, 1)}%</b>` : "" },
+    { k: "srcN", t: L("المصدر", "Source"), x: r => r.src === "erp" ? L("المتكامل", "ERP") : r.src ? L("يدوي", "Manual") : "", f: r => r.src === "erp" ? L("المتكامل", "ERP") : r.src ? `✍️ ${L("يدوي", "Manual")}` : `<span class="note">—</span>` },
+    { k: "at", t: L("آخر تحديث", "Updated"), f: r => r.at ? dt(r.at) : "", x: r => r.at ? dt(r.at) : "" }
+  ];
+  const draw = () => {
+    rows = all.filter(r => (CPF.f === "all" || (CPF.f === "miss" ? r.price == null && r.used : r.chg)) && searchMatch(CPF.q, r.item, r.name));
+    mountTable($("cpT"), cols, rows, { rowCls: r => r.price == null && r.used ? "warn" : "", empty: L("لا توجد أصناف", "No items") });
+    $$("[data-pr]", m).forEach(i => i.oninput = () => { edits.set(i.dataset.pr, i.value === "" ? null : num(i.value)); $("cpSave").disabled = false; $("cpSave").textContent = `💾 ${L("حفظ الأسعار اليدوية", "Save manual prices")} (${edits.size})`; });
+  };
+  draw();
+  $$("#cpCh .chip").forEach(c => c.onclick = () => { CPF.f = c.dataset.f; VIEW_FN["raw/prices"](m); });
+  $("cpQ").oninput = debounce(() => { CPF.q = $("cpQ").value.trim(); draw(); });
+  if ($("cpImp")) $("cpImp").onclick = importPrices;
+  if ($("cpSave")) $("cpSave").onclick = async () => {
+    const at = nowIso(), put = [], del = [];
+    edits.forEach((v, it) => { const p = priceRec(it), x = Store.get("materials", it) || {}; if (v == null) { if (p) del.push(it); } else put.push({ ...(p || {}), id: it, item: it, name: x.name || "", price: v, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "manual", at, by: me.full_name }); });
+    if (put.length) await Store.putMany("prices", put);
+    for (const it of del) await Store.del("prices", it);
+    await Store.log("update", "prices", "manual", `${L("أسعار يدوية", "Manual prices")}: ${[...edits.keys()].join(", ")}`);
+    toast(`✓ ${L("تم حفظ الأسعار", "Prices saved")} (${edits.size})`); VIEW_FN["raw/prices"](m);
+  };
+  wireExport(m, "cp", () => ({ title: L("أسعار الخامات ومواد التعبئة", "Raw & packing prices"), sub: L("حتى تاريخ", "As of") + " " + today(), file: "Prices", cols: cols.map(c => ({ ...c, f: null })), rows }));
+};
+
+/* ---------- شاشة تكلفة المنتجات النهائية ---------- */
+const CFq = { q: "", grp: "" };
+VIEW_FN["fg/cost"] = m => {
+  if (!canCost()) return noCost(m);
+  VIEW_LIVE = false;
+  const all = costRows(), grps = [...new Set(all.map(r => r.grp).filter(Boolean))];
+  const withC = all.filter(r => r.kg != null), miss = all.filter(r => r.miss);
+  m.innerHTML = `<div class="card"><h2>🧮 ${L("تكلفة المنتجات النهائية", "Finished product costs")} <span class="act">${canPrice() ? `<button class="btn sm green" id="cfImp">💲 ${L("تحديث الأسعار", "Update prices")}</button>` : ""}<button class="btn sm ghost" onclick="go('raw','prices')">💲 ${L("أسعار الخامات", "Raw prices")}</button>${exportBar("cf")}</span></h2>
+    ${pricesBanner()}
+    <div class="kpis">
+      <div class="kpi main"><div class="l">${L("منتجات محسوبة", "Products costed")}</div><div class="v">${withC.length}</div></div>
+      <div class="kpi k3"><div class="l">${L("ينقصها سعر خامة", "Missing a price")}</div><div class="v">${miss.length}</div></div>
+      <div class="kpi"><div class="l">${L("تكاليف إضافية للطن", "Extra cost per tonne")}</div><div class="v">${isAdmin() ? `<input class="q mini" id="cfX" type="number" min="0" step="any" value="${costExtraT() || ""}" placeholder="0" style="width:110px">` : fmt(costExtraT(), 2)}</div><div class="s">${L("تشغيل / عمالة / كهرباء (اختياري)", "Labour / power / overhead (optional)")}</div></div>
+    </div>
+    <div class="toolbar mt"><input type="search" class="grow" id="cfQ" placeholder="${L("بحث بالكود أو الاسم أو الكود الإضافي…", "Search…")}" value="${esc(CFq.q)}"><select id="cfG"><option value="">${L("كل المجموعات", "All groups")}</option>${grps.map(g => `<option ${CFq.grp === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div>
+    <div id="cfT"></div>
+    <p class="note">${L("التكلفة محسوبة من الفورمة الافتراضية لكل منتج: كمية كل خامة ومادة تعبئة لكل طن × سعرها. اضغط على أي منتج لعرض تفاصيل التكلفة واختيار فورمة أخرى. «تكلفة المتكامل» هي سعر تكلفة المنتج التام في تقرير الأرصدة للمقارنة.", "Cost from each product's default formula: qty per tonne × price. Click a product for the breakdown. “ERP cost” is the finished-goods cost in the ERP report, for comparison.")}</p></div>`;
+  let rows = [];
+  const cols = [
+    { k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "add_code", t: L("الكود الإضافي", "Extra code") },
+    { k: "name", t: L("المنتج", "Product"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "grp", t: L("المجموعة", "Group") },
+    { k: "fno", t: L("الفورمة", "Formula"), c: 1 },
+    { k: "kg", t: L("تكلفة الكيلو", "Cost / kg"), n: 1, d: 3, f: r => r.kg != null ? `<b>${fmt(r.kg, 3)}</b>` : "—" },
+    { k: "packC", t: L("تكلفة العبوة", "Cost / pack"), n: 1, d: 2, f: r => r.packC != null ? `<b>${fmt(r.packC, 2)}</b><br><small>${esc(r.pack || "")}</small>` : "—" },
+    { k: "liter", t: L("تكلفة اللتر", "Cost / liter"), n: 1, d: 3, f: r => r.liter != null ? fmt(r.liter, 3) : "" },
+    { k: "t", t: L("تكلفة الطن", "Cost / tonne"), n: 1, d: 2 },
+    { k: "erp_kg", t: L("تكلفة المتكامل / كجم", "ERP cost / kg"), n: 1, d: 3 },
+    { k: "diff", t: L("الفرق %", "Diff %"), n: 1, d: 1, f: r => r.diff != null ? `<span style="color:${Math.abs(r.diff) > 10 ? "var(--red)" : "inherit"}">${fmt(r.diff, 1)}%</span>` : "" },
+    { k: "miss", t: L("أسعار ناقصة", "Missing prices"), n: 1, d: 0, f: r => r.miss ? `<span class="tag ro-low">⚠️ ${r.miss}</span>` : r.kg != null ? "✓" : `<span class="note">${L("لا فورمة", "No formula")}</span>` }
+  ];
+  const draw = () => {
+    rows = all.filter(r => (!CFq.grp || r.grp === CFq.grp) && searchMatch(CFq.q, r.item, r.name, r.add_code));
+    mountTable($("cfT"), cols, rows, { click: r => showCost(r.item), rowCls: r => r.miss ? "warn" : "", empty: L("لا توجد منتجات", "No products") });
+  };
+  draw();
+  $("cfQ").oninput = debounce(() => { CFq.q = $("cfQ").value.trim(); draw(); });
+  $("cfG").onchange = () => { CFq.grp = $("cfG").value; draw(); };
+  if ($("cfImp")) $("cfImp").onclick = importPrices;
+  if ($("cfX")) $("cfX").onchange = async () => { await Store.put("settings", { ...S(), id: "main", cost_extra_t: num($("cfX").value) }); await Store.log("update", "settings", "cost_extra_t", `${L("تكاليف إضافية للطن", "Extra cost per tonne")}: ${num($("cfX").value)}`); toast(L("✓ تم الحفظ", "✓ Saved")); VIEW_FN["fg/cost"](m); };
+  wireExport(m, "cf", () => ({ title: L("تكلفة المنتجات النهائية", "Finished product costs"), sub: L("حتى تاريخ", "As of") + " " + today(), file: "Product_Costs", cols: cols.map(c => ({ ...c, f: null })), rows, landscape: true }));
+};
+
+function costDocHtml(p, f, c) {
+  const n = (v, d) => `<td style="direction:ltr;text-align:end">${v == null ? "—" : fmt(v, d)}</td>`;
+  return docHtml(L("تكلفة منتج", "Product cost sheet"), `
+    <div class="kv"><div><b>${L("كود المنتج", "Product code")}</b>${esc(p.code)}</div><div><b>${L("المنتج", "Product")}</b><span dir="ltr">${esc(p.name)}</span></div><div><b>${L("الفورمة", "Formula")}</b>${esc(f.fno)} — ${esc(f.name || "")}</div>
+      <div><b>${L("العبوة", "Pack")}</b>${esc(p.pack || "")}${p.pack_kg ? ` (${fmt(p.pack_kg, 2)} ${L("كجم", "kg")})` : ""}</div><div><b>${L("تاريخ الأسعار", "Prices as of")}</b>${esc((Store.get("sync", "prices") || {}).report_date || dt((Store.get("sync", "prices") || {}).at || ""))}</div><div><b>${L("المجموعة", "Group")}</b>${esc(p.grp || "")}</div></div>
+    <table><thead><tr><th>#</th><th>${L("كود الصنف", "Item")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("الكمية للطن", "Qty / tonne")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("سعر الوحدة", "Unit price")}</th><th>${L("القيمة للطن", "Value / tonne")}</th><th>%</th></tr></thead>
+    <tbody>${c.lines.map((l, i) => `<tr><td>${i + 1}</td><td style="direction:ltr">${esc(l.item)}</td><td style="direction:ltr;text-align:start">${esc(l.name)}</td>${n(l.qty, 3)}<td>${esc(l.unit)}</td>${l.typ === "water" ? `<td>—</td>` : n(l.price, 4)}${n(l.value, 2)}${n(l.share, 1)}</tr>`).join("")}
+      ${c.extraT ? `<tr><td></td><td></td><td>${L("تكاليف إضافية", "Extra costs")}</td><td></td><td></td><td></td>${n(c.extraT, 2)}<td></td></tr>` : ""}
+      <tr style="font-weight:800"><td colspan="6">${L("إجمالي تكلفة الطن", "Total cost per tonne")}</td>${n(c.t, 2)}<td></td></tr></tbody></table>
+    <div class="kv mt"><div><b>${L("تكلفة الكيلو", "Cost per kg")}</b>${fmt(c.kg, 3)}</div>${c.pack != null ? `<div><b>${L("تكلفة العبوة", "Cost per pack")} (${esc(p.pack || "")})</b>${fmt(c.pack, 2)}</div>` : ""}${c.liter != null ? `<div><b>${L("تكلفة اللتر", "Cost per liter")}</b>${fmt(c.liter, 3)}</div>` : ""}<div><b>${L("تكلفة الطن", "Cost per tonne")}</b>${fmt(c.t, 2)}</div></div>
+    ${c.missing.length ? `<p style="color:#b00;font-size:12px">⚠ ${L("أصناف بدون سعر (محسوبة صفراً)", "Items without a price (counted as zero)")}: ${c.missing.map(l => esc(l.item)).join(", ")}</p>` : ""}`, { code: p.add_code || addCodeOf(p.code), sub: today() });
+}
+function showCost(code, fno) {
+  const p = Store.get("products", code); if (!p) return;
+  const fs = formulasOf(code); if (!fs.length) return toast(L("لا توجد فورمة لهذا المنتج", "No formula for this product"));
+  const f = fs.find(x => String(x.fno) === String(fno)) || defFormula(code), c = formulaCost(f, p), erp = priceOf(code);
+  const b = openDlg(`🧮 ${code} — ${p.name}`, `
+    <div class="row"><label>${L("الفورمة", "Formula")} <select id="scF">${fs.map(x => `<option value="${x.fno}" ${x.fno === f.fno ? "selected" : ""}>${x.fno} — ${esc(x.name || "")}</option>`).join("")}</select></label><span class="sp"></span>
+      ${can("x.export") ? `<button class="btn ghost sm" data-a="pdf">📕 PDF</button><button class="btn ghost sm" data-a="xlsx">📗 Excel</button><button class="btn ghost sm" data-a="print">🖨️</button>` : ""}${can("x.whatsapp") ? `<button class="btn wa sm" data-a="wa">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}</div>
+    <div class="kpis mt">
+      <div class="kpi main"><div class="l">${L("تكلفة الكيلو", "Cost / kg")}</div><div class="v">${fmt(c.kg, 3)}</div></div>
+      ${c.pack != null ? `<div class="kpi k4"><div class="l">${L("تكلفة العبوة", "Cost / pack")}</div><div class="v">${fmt(c.pack, 2)}</div><div class="s">${esc(p.pack || "")}</div></div>` : ""}
+      ${c.liter != null ? `<div class="kpi k5"><div class="l">${L("تكلفة اللتر", "Cost / liter")}</div><div class="v">${fmt(c.liter, 3)}</div></div>` : ""}
+      <div class="kpi k1"><div class="l">${L("تكلفة الطن", "Cost / tonne")}</div><div class="v">${fmt(c.t, 2)}</div></div>
+      ${erp ? `<div class="kpi"><div class="l">${L("تكلفة المتكامل / كجم", "ERP cost / kg")}</div><div class="v">${fmt(erp, 3)}</div><div class="s">${L("الفرق", "Diff")} ${fmt((c.kg - erp) / erp * 100, 1)}%</div></div>` : ""}
+    </div>
+    ${c.missing.length ? `<div class="sum warn">⚠️ ${L("أصناف بدون سعر محسوبة صفراً", "Items without a price counted as zero")}: ${c.missing.map(l => `<code>${esc(l.item)}</code>`).join(" ")} — <a href="#raw/prices" onclick="closeDlg()">${L("إضافة سعر", "Add price")}</a></div>` : ""}
+    <div id="scL" class="mt"></div>`, "wide");
+  const cols = [{ k: "item", t: L("الكود", "Code"), f: r => `<code>${esc(r.item)}</code>` }, { k: "name", t: L("الصنف", "Item"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "qty", t: L("الكمية للطن", "Qty / tonne"), n: 1, d: 3 }, { k: "unit", t: L("الوحدة", "Unit") },
+    { k: "price", t: L("سعر الوحدة", "Unit price"), n: 1, d: 4, f: r => r.typ === "water" ? "—" : r.missing ? `<span class="tag ro-low">${L("بدون سعر", "No price")}</span>` : fmt(r.price, 4) }, { k: "value", t: L("القيمة للطن", "Value / tonne"), n: 1, d: 2, sum: 1 }, { k: "share", t: "%", n: 1, d: 1 }];
+  mountTable($("scL"), cols, c.lines, { total: 1 });
+  $("scF").onchange = () => showCost(code, $("scF").value);
+  const file = `Cost_${code}_F${f.fno}`;
+  $$("[data-a]", b).forEach(x => x.onclick = () => {
+    const a = x.dataset.a;
+    if (a === "pdf") savePdf(withDoc(() => costDocHtml(p, f, c)), file);
+    else if (a === "print") printDoc(withDoc(() => costDocHtml(p, f, c)));
+    else if (a === "xlsx") exportXlsx(file, cols.map(k => ({ ...k, f: null })), c.lines, `${L("تكلفة منتج", "Product cost")} ${code} — ${L("تكلفة الكيلو", "Cost/kg")} ${fmt(c.kg, 3)}`);
+    else if (a === "wa") sendWhatsApp(withDoc(() => costDocHtml(p, f, c)), file, withDoc(() => `${L("تكلفة منتج", "Product cost")} ${code} ${p.name}\n${L("الكيلو", "kg")}: ${fmt(c.kg, 3)}${c.pack != null ? `\n${L("العبوة", "pack")} ${p.pack}: ${fmt(c.pack, 2)}` : ""}${c.liter != null ? `\n${L("اللتر", "liter")}: ${fmt(c.liter, 3)}` : ""}\n${L("الطن", "tonne")}: ${fmt(c.t, 2)}`), "");
+  });
+}
