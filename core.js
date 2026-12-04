@@ -103,6 +103,7 @@ const Store = {
     DB.ready = true;
   },
   async putMany(t, rows) {
+    rows = [...new Map(rows.map(r => [String(r.id), r])).values()]; // نفس المفتاح مرتين في دفعة واحدة يرفضه Supabase
     rows.forEach(r => { r.id = String(r.id); r._at = nowIso(); r._by = me ? me.email : ""; });
     if (CLOUD) {
       for (let i = 0; i < rows.length; i += 400) {

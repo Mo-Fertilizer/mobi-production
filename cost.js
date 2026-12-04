@@ -59,9 +59,20 @@ async function importPrices() {
   if (!parsed.rows.length) return toast(L("الملف ليس تقرير «أرصدة المخازن _ كمية / قيمة» أو لا يحتوي أصنافاً", "Not a store quantity/value report"), 6000);
   const known = c => Store.get("products", c) || Store.get("materials", c);
   // سعر وحدة الموقع = سعر وحدة المتكامل ÷ (عدد وحدات الموقع في وحدة المتكامل) — طن ÷1000، عبوة/سطل ÷ وزن العبوة
-  const rawSt = String(S().store_raw || 12);
-  const keep = parsed.rows.filter(r => known(r.item) || String(r.store) === rawSt).map(r => { const f = erpToSite(r.item, r.unit, 1) || 1; return { ...r, price: round(r.erp_cost / f, 6) }; });
-  const skip = parsed.rows.filter(r => !known(r.item) && String(r.store) !== rawSt);
+  // الصنف قد يتكرر في أكثر من مخزن (تقرير الشركة بالكامل): نجمعه في سطر واحد بمتوسط مرجح = إجمالي القيمة ÷ إجمالي الكمية
+  const grp = new Map();
+  parsed.rows.forEach(r => { const g = grp.get(r.item); if (!g) grp.set(r.item, { ...r, stores: [r.store], rows: [r] }); else { g.stores.push(r.store); g.rows.push(r); } });
+  const merged = [...grp.values()].map(g => {
+    if (g.rows.length === 1) return { ...g, store: g.store };
+    const pos = g.rows.filter(r => r.qty > 0 && r.value > 0), q = pos.reduce((a, r) => a + r.qty, 0), v = pos.reduce((a, r) => a + r.value, 0);
+    const cost = q > 0 ? v / q : Math.max(...g.rows.map(r => r.erp_cost));
+    const main = g.rows.find(r => known(r.item) && String(r.store) === String(S().store_raw)) || g.rows[0];
+    return { ...main, erp_cost: round(cost, 4), qty: g.rows.reduce((a, r) => a + (r.qty || 0), 0), value: g.rows.reduce((a, r) => a + (r.value || 0), 0), store: main.store, stores: g.stores };
+  });
+  const dupN = merged.filter(r => r.stores.length > 1).length;
+  // نحفظ سعر كل الأصناف (حتى غير الموجودة في الموقع) لاستخدامها عند تصحيح أكواد الفورمات أو إضافة أصناف جديدة
+  const keep = merged.map(r => { const f = erpToSite(r.item, r.unit, 1) || 1; return { ...r, price: round(r.erp_cost / f, 6) }; });
+  const skip = [];
   const noPrice = keep.filter(r => !(r.erp_cost > 0));
   const use = keep.filter(r => r.erp_cost > 0);
   const changed = use.filter(r => { const p = priceRec(r.item); return !p || round(num(p.price), 4) !== round(r.price, 4); });
@@ -73,10 +84,11 @@ async function importPrices() {
       <div class="kpi k4"><div class="l">${L("أسعار تغيرت", "Changed")}</div><div class="v">${changed.length}</div></div>
       <div class="kpi k3"><div class="l">${L("سعرها صفر (تجاهل)", "Zero cost (ignored)")}</div><div class="v">${noPrice.length}</div></div>
       <div class="kpi"><div class="l">${L("ليست في الموقع (تجاهل)", "Not in site (ignored)")}</div><div class="v">${skip.length}</div></div>
-      <div class="kpi"><div class="l">${L("خامات بالمتكامل ليست في الموقع (سعرها محفوظ)", "ERP raw items not in site (price kept)")}</div><div class="v">${use.filter(r => !known(r.item)).length}</div></div>
+      <div class="kpi"><div class="l">${L("أصناف بالمتكامل ليست في الموقع (سعرها محفوظ)", "ERP items not in site (price kept)")}</div><div class="v">${use.filter(r => !known(r.item)).length}</div></div>
+      ${dupN ? `<div class="kpi"><div class="l">${L("أصناف في أكثر من مخزن (متوسط مرجح)", "Items in several stores (weighted avg)")}</div><div class="v">${dupN}</div></div>` : ""}
     </div>
     <div class="tw mt" style="max-height:340px;overflow:auto"><table><thead><tr><th>${L("الصنف", "Item")}</th><th>${L("سعر المتكامل", "ERP cost")}</th><th>${L("سعر وحدة الموقع", "Site unit price")}</th><th>${L("السابق", "Previous")}</th><th>${L("التغير", "Change")}</th></tr></thead><tbody>
-      ${changed.slice(0, 250).map(r => { const p = priceRec(r.item), pv = p ? num(p.price) : null, ch = pv ? (r.price - pv) / pv * 100 : null; return `<tr><td><code>${esc(r.item)}</code> <small dir="ltr">${esc(r.name)}</small></td><td class="n">${fmt(r.erp_cost, 2)} / ${esc(r.unit)}</td><td class="n"><b>${fmt(r.price, 4)}</b> / ${esc(unit(r.item))}</td><td class="n">${pv != null ? fmt(pv, 4) : "—"}</td><td class="n" style="color:${ch > 0 ? "var(--red)" : "var(--green)"}">${ch != null ? fmt(ch, 1) + "%" : L("جديد", "new")}</td></tr>`; }).join("") || `<tr><td colspan="5" class="note">${L("لا يوجد تغيير عن آخر تحديث", "No change since last update")}</td></tr>`}
+      ${changed.filter(r => known(r.item)).slice(0, 250).map(r => { const p = priceRec(r.item), pv = p ? num(p.price) : null, ch = pv ? (r.price - pv) / pv * 100 : null; return `<tr><td><code>${esc(r.item)}</code> <small dir="ltr">${esc(r.name)}</small></td><td class="n">${fmt(r.erp_cost, 2)} / ${esc(r.unit)}</td><td class="n"><b>${fmt(r.price, 4)}</b> / ${esc(unit(r.item))}</td><td class="n">${pv != null ? fmt(pv, 4) : "—"}</td><td class="n" style="color:${ch > 0 ? "var(--red)" : "var(--green)"}">${ch != null ? fmt(ch, 1) + "%" : L("جديد", "new")}</td></tr>`; }).join("") || `<tr><td colspan="5" class="note">${L("لا يوجد تغيير عن آخر تحديث", "No change since last update")}</td></tr>`}
     </tbody></table></div>
     ${skip.length ? `<details class="mt"><summary style="cursor:pointer">${L("أصناف في الملف وليست في الموقع", "Items not in the site")} (${skip.length})</summary>${skip.map(r => `<div><code>${esc(r.item)}</code> <span dir="ltr">${esc(r.name)}</span> — ${fmt(r.erp_cost, 2)} / ${esc(r.unit)}</div>`).join("")}</details>` : ""}
     <div class="foot"><button class="btn ghost" onclick="closeDlg('dlg2')">${L("إلغاء", "Cancel")}</button><button class="btn green" id="ipGo">💲 ${L("تأكيد تحديث الأسعار", "Confirm update")}</button></div>`, "mid", "dlg2");
@@ -84,7 +96,7 @@ async function importPrices() {
     $("ipGo").disabled = true;
     try {
       const at = nowIso();
-      await Store.putMany("prices", use.map(r => { const p = priceRec(r.item); return { id: r.item, item: r.item, name: r.name, store: r.store, in_site: !!known(r.item), erp_unit: r.unit, erp_cost: r.erp_cost, price: r.price, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "erp", at, report_date: parsed.date, file: file.name, by: me.full_name }; }));
+      await Store.putMany("prices", use.map(r => { const p = priceRec(r.item); return { id: r.item, item: r.item, name: r.name, store: r.store, stores: r.stores, in_site: !!known(r.item), erp_unit: r.unit, erp_cost: r.erp_cost, price: r.price, prev: p ? p.price : null, prev_at: p ? p.at : null, src: "erp", at, report_date: parsed.date, file: file.name, by: me.full_name }; }));
       await Store.put("sync", { id: "prices", at, kept: use.length, changed: changed.length, file: file.name, report_date: parsed.date, by: me.full_name });
       await Store.log("import", "prices", file.name, `${L("تحديث الأسعار من المتكامل", "ERP price update")} • ${use.length} ${L("صنف", "items")} • ${L("تغير", "changed")} ${changed.length}`);
       closeDlg("dlg2"); toast(L("✓ تم تحديث الأسعار", "✓ Prices updated"), 4000); route(true);
