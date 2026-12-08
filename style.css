@@ -229,7 +229,7 @@ dialog .foot { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-e
 
 /* ----- الطباعة / PDF ----- */
 #printArea { display: none; }
-.doc { background: #fff; color: #111; font-family: "Tajawal", sans-serif; padding: 18px 22px; width: 190mm; direction: rtl; }
+.doc { background: #fff; color: #111; font-family: "Tajawal", sans-serif; padding: 18px 22px; width: 190mm; direction: rtl; display: flex; flex-direction: column; box-sizing: border-box; }
 .doc[dir=ltr] { direction: ltr; }
 .doc .dh { display: flex; align-items: center; gap: 14px; border-bottom: 3px solid #1a6f95; padding-bottom: 10px; margin-bottom: 10px; }
 .doc .dh img { width: 62px; height: 62px; object-fit: contain; }
@@ -239,13 +239,14 @@ dialog .foot { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-e
 .doc table { font-size: 11.5px; } .doc th { background: #eaf4f3; color: #10355f; position: static; } .doc td, .doc th { border: 1px solid #cfdcdc; padding: 4px 6px; }
 .doc .kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 12px; font-size: 12px; }
 .doc .kv div { border-bottom: 1px dotted #c9d6d6; padding: 3px 0; } .doc .kv b { color: #56707f; font-weight: 700; margin-inline-end: 6px; }
-.doc .sig { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 28px; font-size: 12px; text-align: center; }
+.doc .sig { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 64px; font-size: 12px; text-align: center; }
 .doc .sig div { border-top: 1px solid #888; padding-top: 6px; }
-.doc .foot { margin-top: 14px; font-size: 10px; color: #777; display: flex; justify-content: space-between; }
+.doc .foot { margin-top: auto; padding-top: 8px; border-top: 1px solid #dfe7e7; font-size: 10px; color: #777; display: flex; justify-content: space-between; }
+.doc .foot-gap { flex: 0 0 26px; }
 @media print {
   body > *:not(#printArea) { display: none !important; }
   #printArea { display: block !important; }
-  .doc { width: auto; padding: 0; }
+  .doc { width: auto; padding: 0; min-height: 268mm; }
   @page { size: A4; margin: 12mm; }
 }
 

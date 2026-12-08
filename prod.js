@@ -133,7 +133,7 @@ VIEW_FN["prod/orders"] = (m) => {
 
 /* ============================ أمر إنتاج جديد ============================ */
 let NO = null;
-function newOrderState(pre) { return { id: null, product: "", fno: 1, qty: 1000, mode: "kg", packs: 0, date: today(), notes: "", grp: "", ...(pre || {}) }; }
+function newOrderState(pre) { return { id: null, product: "", fno: 1, qty: 1000, mode: "kg", val: null, date: today(), notes: "", grp: "", ...(pre || {}) }; }
 function startNewOrder(code) { NO = newOrderState({ product: code, fno: (formulasOf(code).find(f => f.is_default) || formulasOf(code)[0] || {}).fno || 1 }); go("prod", "new"); }
 VIEW_FN["prod/new"] = (m) => {
   VIEW_LIVE = false;
@@ -150,7 +150,7 @@ VIEW_FN["prod/new"] = (m) => {
     const q = $("nQ").value.trim();
     const list = productsSorted().filter(p => p.active !== false && (!NO.grp || p.grp === NO.grp) && searchMatch(q, p.code, p.name, p.add_code));
     $("nPList").innerHTML = list.length ? `<table><tbody>${list.map(p => `<tr class="click ${p.code === NO.product ? "h" : ""}" data-c="${esc(p.code)}"><td><code>${esc(p.code)}</code><div style="font-size:.82rem;direction:ltr;text-align:start">${esc(p.name)}</div></td><td><span class="tag ${p.grp}">${esc(p.add_code || "")}</span><br><small class="note">${formulasOf(p.code).length} ${L("فورمة", "F")}</small></td></tr>`).join("")}</tbody></table>` : `<div class="empty">${L("لا توجد نتائج", "No results")}</div>`;
-    $$("#nPList tr[data-c]").forEach(tr => tr.onclick = () => { NO.product = tr.dataset.c; const fs = formulasOf(NO.product); NO.fno = (fs.find(f => f.is_default) || fs[0] || {}).fno || 1; drawList(); drawRight(); });
+    $$("#nPList tr[data-c]").forEach(tr => tr.onclick = () => { NO.product = tr.dataset.c; NO.val = null; const fs = formulasOf(NO.product); NO.fno = (fs.find(f => f.is_default) || fs[0] || {}).fno || 1; drawList(); drawRight(); });
   };
   $$("#nGrp .chip").forEach(c => c.onclick = () => { NO.grp = c.dataset.g; $$("#nGrp .chip").forEach(x => x.classList.toggle("on", x === c)); drawList(); });
   $("nQ").oninput = debounce(drawList, 150);
@@ -162,45 +162,53 @@ function drawRight() {
   if (!p) { box.innerHTML = `<div class="card"><div class="empty">👈 ${L("اختر منتجاً من القائمة لبدء أمر الإنتاج", "Pick a product to start")}</div></div>`; return; }
   const fs = formulasOf(p.code);
   const f = fs.find(x => x.fno === NO.fno) || fs[0];
-  if (NO.mode === "packs" && p.pack_kg) NO.qty = round(num(NO.packs) * p.pack_kg, 3);
+  const modes = entryModes(p);
+  if (!modes.some(x => x[0] === NO.mode)) NO.mode = "kg";
+  if (NO.val == null || NO.val === "") NO.val = String(entryFromKg(p, NO.mode, num(NO.qty)));
+  NO.qty = round(kgFromEntry(p, NO.mode, NO.val), 3);
+  const md = modes.find(x => x[0] === NO.mode);
+  box.innerHTML = `<div class="card"><h2>2️⃣ ${L("الفورمة والكمية", "Formula & quantity")} ${NO.id ? `<span class="tag amber">${L("تعديل الأمر", "Editing")} ${esc(Store.get("orders", NO.id)?.no || "")}</span>` : ""}</h2>
+    <div class="sum"><code>${esc(p.code)}</code> <b style="direction:ltr;display:inline-block">${esc(p.name)}</b> <span class="tag ${p.grp}">${esc(p.grp)}</span> ${p.add_code ? `<span class="tag">${L("كود إضافي", "Extra")}: ${esc(p.add_code)}</span>` : ""} <span class="tag gray">${L("مخزن الاستلام", "Receiving store")}: ${esc(p.store || S().store_fg)}</span></div>
+    ${fs.length ? `<div class="chips">${fs.map(x => `<button class="chip ${f && x.fno === f.fno ? "on" : ""}" data-f="${x.fno}">${L("فورمة", "Formula")} ${x.fno} • ${esc(x.name.replace(/^فورمة\s*\d+\s*/, ""))}</button>`).join("")}</div>` : `<div class="sum bad">${L("لا توجد فورمة لهذا المنتج — أضف فورمة أولاً", "No formula — add one first")} <button class="btn sm" onclick="editFormulas('${esc(p.code)}')">${L("إضافة فورمة", "Add formula")}</button></div>`}
+    <div class="form f4 mt">
+      <div><label>${L("طريقة الإدخال", "Entry")}</label><select id="nMode">${modes.map(x => `<option value="${x[0]}" ${NO.mode === x[0] ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select></div>
+      <div><label>${esc(md[2])}</label><input id="nVal" type="text" inputmode="decimal" autocomplete="off" class="ltr" value="${esc(NO.val)}"></div>
+      <div><label>${L("تاريخ الأمر", "Date")}</label><input id="nDate" type="date" value="${NO.date}"></div>
+      <div><label>${L("رقم التشغيلة (اختياري)", "Batch no (optional)")}</label><input id="nBatch" class="ltr" value="${esc(NO.batch || "")}" placeholder="${L("تلقائي", "Auto")}"></div>
+      <div class="full"><label>${L("ملاحظات", "Notes")}</label><input id="nNotes" value="${esc(NO.notes)}"></div>
+    </div>
+    <div id="nKpis"></div></div><div id="nCalc"></div>`;
+  $$("[data-f]", box).forEach(c => c.onclick = () => { NO.fno = +c.dataset.f; drawRight(); });
+  const sync = () => { NO.date = $("nDate").value; NO.batch = $("nBatch").value.trim(); NO.notes = $("nNotes").value; };
+  $("nMode").onchange = () => { sync(); NO.mode = $("nMode").value; NO.val = String(entryFromKg(p, NO.mode, num(NO.qty))); drawRight(); };
+  // الحساب يتحدث بدون إعادة رسم خانة الكمية حتى لا يضيع ما يكتبه المستخدم
+  $("nVal").oninput = () => { NO.val = $("nVal").value; NO.qty = round(kgFromEntry(p, NO.mode, NO.val), 3); drawCalc(p, f, sync); };
+  ["nDate", "nBatch", "nNotes"].forEach(id => $(id).onchange = sync);
+  drawCalc(p, f, sync);
+}
+function drawCalc(p, f, sync) {
   const lines = f ? calcLines(f, num(NO.qty)) : [];
   const bal = balances(S().store_raw);
   const rawT = lines.filter(l => l.typ === "raw" && l.unit !== "PCS").reduce((a, l) => a + l.req, 0);
   const packT = lines.filter(l => l.unit === "PCS").reduce((a, l) => a + l.req, 0);
   const short = lines.filter(l => l.issue && Store.list("moves").length && (bal.get(l.item)?.bal || 0) < l.req);
-  box.innerHTML = `<div class="card"><h2>2️⃣ ${L("الفورمة والكمية", "Formula & quantity")} ${NO.id ? `<span class="tag amber">${L("تعديل الأمر", "Editing")} ${esc(Store.get("orders", NO.id)?.no || "")}</span>` : ""}</h2>
-    <div class="sum"><code>${esc(p.code)}</code> <b style="direction:ltr;display:inline-block">${esc(p.name)}</b> <span class="tag ${p.grp}">${esc(p.grp)}</span> ${p.add_code ? `<span class="tag">${L("كود إضافي", "Extra")}: ${esc(p.add_code)}</span>` : ""} <span class="tag gray">${L("مخزن الاستلام", "Receiving store")}: ${esc(p.store || S().store_fg)}</span></div>
-    ${fs.length ? `<div class="chips">${fs.map(x => `<button class="chip ${f && x.fno === f.fno ? "on" : ""}" data-f="${x.fno}">${L("فورمة", "Formula")} ${x.fno} • ${esc(x.name.replace(/^فورمة\s*\d+\s*/, ""))}</button>`).join("")}</div>` : `<div class="sum bad">${L("لا توجد فورمة لهذا المنتج — أضف فورمة أولاً", "No formula — add one first")} <button class="btn sm" onclick="editFormulas('${esc(p.code)}')">${L("إضافة فورمة", "Add formula")}</button></div>`}
-    <div class="form f4 mt">
-      <div><label>${L("طريقة الإدخال", "Entry")}</label><select id="nMode"><option value="kg" ${NO.mode === "kg" ? "selected" : ""}>${L("بالكيلو جرام", "By kg")}</option>${p.pack_kg ? `<option value="packs" ${NO.mode === "packs" ? "selected" : ""}>${L("بعدد العبوات", "By packs")} (${esc(p.pack)})</option>` : ""}</select></div>
-      <div>${NO.mode === "packs" ? `<label>${L("عدد العبوات", "Packs")}</label><input id="nPacks" type="number" min="0" step="1" value="${NO.packs || ""}">` : `<label>${L("الكمية (كجم)", "Quantity (kg)")}</label><input id="nQty" type="number" min="0" step="any" value="${NO.qty}">`}</div>
-      <div><label>${L("تاريخ الأمر", "Date")}</label><input id="nDate" type="date" value="${NO.date}"></div>
-      <div><label>${L("رقم التشغيلة (اختياري)", "Batch no (optional)")}</label><input id="nBatch" class="ltr" value="${esc(NO.batch || "")}" placeholder="${L("تلقائي", "Auto")}"></div>
-      <div class="full"><label>${L("ملاحظات", "Notes")}</label><input id="nNotes" value="${esc(NO.notes)}"></div>
-    </div>
-    <div class="kpis mt">
+  $("nKpis").innerHTML = `<div class="kpis mt">
       <div class="kpi k4"><div class="l">${L("الكمية", "Quantity")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>
       ${p.unit === "LITER" ? `<div class="kpi k2"><div class="l">${L("باللتر", "Liters")}</div><div class="v">${fmt(litersOf(p, num(NO.qty)))}</div></div>` : ""}
       ${p.pack_kg ? `<div class="kpi k1"><div class="l">${L("عدد العبوات", "Packs")} (${esc(p.pack)})</div><div class="v">${fmt(packsOf(p, num(NO.qty)), 1)}</div></div>` : ""}
       <div class="kpi k5"><div class="l">${L("إجمالي الخامات (كجم)", "Raw total (kg)")}</div><div class="v">${fmt(rawT, 1)}</div></div>
-      <div class="kpi k3"><div class="l">${L("مواد التعبئة (قطعة)", "Packing (pcs)")}</div><div class="v">${fmt(packT, 1)}</div></div>
-    </div></div>
-    ${f ? `<div class="card"><h2>3️⃣ ${L("الخامات المطلوب صرفها من مخزن", "Materials to issue from store")} ${esc(S().store_raw)} <span class="tag teal">${L("كود التشغيلة", "Run code")}: ${esc(f.run_code || f.cost_code || "")}</span></h2>
+      <div class="kpi k3"><div class="l">${L("مواد التعبئة (قطعة)", "Packing (pcs)")}</div><div class="v">${fmt(packT, 0)}</div></div>
+    </div>`;
+  $("nCalc").innerHTML = f ? `<div class="card"><h2>3️⃣ ${L("الخامات المطلوب صرفها من مخزن", "Materials to issue from store")} ${esc(S().store_raw)} <span class="tag teal">${L("كود التشغيلة", "Run code")}: ${esc(f.run_code || f.cost_code || "")}</span></h2>
       ${short.length ? `<div class="sum warn">⚠ ${L("رصيد غير كافٍ لـ", "Insufficient stock for")} ${short.length} ${L("صنف (يمكن المتابعة)", "items (you can continue)")}</div>` : ""}
       ${tableHtml([{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => `<span class="tag ${r.typ === "raw" ? "green" : r.typ === "pack" ? "blue" : "gray"}">${esc(typName(r.typ))}</span>` }, { k: "per", t: L("لكل 1000", "Per 1000"), n: 1, d: 3 }, { k: "req", t: L("الكمية المطلوبة", "Required"), n: 1, d: 3 }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "bal", t: L("الرصيد الحالي", "On hand"), n: 1, d: 2, f: r => r.issue ? fmt(bal.get(r.item)?.bal || 0, 2) : "—" }], lines, { rowCls: r => (short.includes(r) ? "warn" : r.issue ? "" : "off") })}
       <div class="row mt"><span class="sp"></span>
         <button class="btn ghost" onclick="NO=null;go('prod','orders')">${L("إلغاء", "Cancel")}</button>
         <button class="btn" id="nSave">💾 ${L("حفظ كمسودة", "Save draft")}</button>
         ${canApprove({ status: "draft", appr: [] }) ? `<button class="btn green" id="nSaveA">✅ ${apprSteps().length ? L("حفظ واعتماد", "Save & approve") + " (" + esc(stepName(apprSteps()[0])) + ")" : L("حفظ واعتماد", "Save & approve")}</button>` : ""}
-      </div></div>` : ""}`;
-  $$("[data-f]", box).forEach(c => c.onclick = () => { NO.fno = +c.dataset.f; drawRight(); });
-  const sync = () => { NO.date = $("nDate").value; NO.batch = $("nBatch").value.trim(); NO.notes = $("nNotes").value; };
-  $("nMode").onchange = () => { sync(); NO.mode = $("nMode").value; if (NO.mode === "packs") NO.packs = Math.round(packsOf(p, num(NO.qty))); drawRight(); };
-  if ($("nQty")) $("nQty").oninput = debounce(() => { sync(); NO.qty = num($("nQty").value); const pos = $("nQty").selectionStart; drawRight(); const e = $("nQty"); e.focus(); try { e.setSelectionRange(pos, pos); } catch (x) {} }, 350);
-  if ($("nPacks")) $("nPacks").oninput = debounce(() => { sync(); NO.packs = num($("nPacks").value); drawRight(); const e = $("nPacks"); e.focus(); }, 350);
-  ["nDate", "nBatch", "nNotes"].forEach(id => $(id).onchange = sync);
-  if ($("nSave")) $("nSave").onclick = () => { sync(); saveOrder(p, f, lines, false); };
-  if ($("nSaveA")) $("nSaveA").onclick = () => { sync(); saveOrder(p, f, lines, true); };
+      </div></div>` : "";
+  if ($("nSave")) $("nSave").onclick = () => { sync(); saveOrder(p, f, calcLines(f, num(NO.qty)), false); };
+  if ($("nSaveA")) $("nSaveA").onclick = () => { sync(); saveOrder(p, f, calcLines(f, num(NO.qty)), true); };
 }
 async function saveOrder(p, f, lines, approve) {
   if (!(num(NO.qty) > 0)) return toast(L("أدخل كمية صحيحة", "Enter a valid quantity"));
@@ -213,12 +221,13 @@ async function saveOrder(p, f, lines, approve) {
   }
   const run = f.run_code || f.cost_code || p.code;
   const batch = NO.batch || s.batch_pattern.replace("{RUN}", run).replace("{YY}", yr.slice(2)).replace("{YYYY}", yr).replace("{MM}", (NO.date || today()).slice(5, 7)).replace("{SEQ}", pad(o.seq || 1, 3)).replace("{CODE}", p.code);
-  Object.assign(o, { date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, batch, notes: NO.notes || "", lines });
+  Object.assign(o, { date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, entry_mode: NO.mode, entry_val: num(NO.val), batch, notes: NO.notes || "", lines });
   if (!o.history.length) o.history.push({ st: "draft", at: nowIso(), by: me.full_name });
   else if (NO.id) { if ((o.appr || []).length) o.history.push({ st: "draft", at: nowIso(), by: me.full_name, note: L("تعديل الأمر — إعادة الاعتمادات من البداية", "Edited — approvals restarted") }); o.appr = []; delete o.returned; }
-  if (approve && o.status === "draft" && canApprove(o)) applyApproval(o, "");
+  if (approve && o.status === "draft" && canApprove(o)) { if (applyApproval(o, "")) autoComplete(o); }
   if (NO.plan_id) o.plan_id = NO.plan_id;
   await Store.put("orders", o);
+  if (o.auto_done) await autoMoves(o);
   if (o.plan_id && typeof linkPlanOrder === "function") await linkPlanOrder(o.plan_id, o.no);
   await Store.log(NO.id ? "update" : "create", "orders", o.no, `${p.code} • ${L("فورمة", "F")} ${f.fno} • ${fmt(o.qty)} ${L("كجم", "kg")}${approve ? " • " + L("معتمد", "approved") : ""}`);
   toast(L("✓ تم حفظ أمر الإنتاج", "✓ Order saved") + " " + o.no);
@@ -286,8 +295,8 @@ function showOrder(id) {
   $$("[data-a]", b).forEach(btn => btn.onclick = async () => {
     const a = btn.dataset.a;
     try {
-      if (a === "edit") { NO = newOrderState({ id: o.id, product: o.product, fno: o.fno, qty: o.qty, date: o.date, batch: o.batch, notes: o.notes }); closeDlg(); go("prod", "new"); }
-      else if (a === "copy") { NO = newOrderState({ product: o.product, fno: o.fno, qty: o.qty, notes: o.notes }); closeDlg(); go("prod", "new"); }
+      if (a === "edit") { NO = newOrderState({ id: o.id, product: o.product, fno: o.fno, qty: o.qty, mode: o.entry_mode || "kg", val: o.entry_mode ? String(o.entry_val) : null, date: o.date, batch: o.batch, notes: o.notes }); closeDlg(); go("prod", "new"); }
+      else if (a === "copy") { NO = newOrderState({ product: o.product, fno: o.fno, qty: o.qty, mode: o.entry_mode || "kg", val: o.entry_mode ? String(o.entry_val) : null, notes: o.notes }); closeDlg(); go("prod", "new"); }
       else if (a === "approve") await approveOrder(o);
       else if (a === "return") await returnOrder(o);
       else if (a === "issue") issueDlg(o);
@@ -311,10 +320,34 @@ async function approveOrder(o) {
   if (note === null) return;
   n.history = [...(n.history || [])];
   const full = applyApproval(n, (note || "").trim());
+  if (full) autoComplete(n);
   await Store.put("orders", n);
+  if (full) await autoMoves(n);
   await Store.log(full ? "stage" : "approve", "orders", n.no, full ? `${stageName("draft")} → ${stageName("approved")}` : `${L("اعتماد مرحلة", "Step approved")}: ${stepName(a.step)}`);
-  toast(full ? `✓ ${n.no}: ${stageName("approved")}` : `✓ ${L("تم اعتماد مرحلة", "Step approved")}: ${stepName(a.step)} — ${whereNow(n)}`, 4000);
+  toast(full ? `✓ ${n.no}: ${stageName(n.status)}` : `✓ ${L("تم اعتماد مرحلة", "Step approved")}: ${stepName(a.step)} — ${whereNow(n)}`, 4000);
   route(true); showOrder(n.id);
+}
+// بعد آخر اعتماد: الصرف والتشغيل والإنتاج تلقائياً بالكميات المطلوبة (الترحيل للمتكامل يبقى يدوياً برقم المستند)
+function fixPcs(o) {
+  const p = Store.get("products", o.product);
+  return (o.lines || []).map(l => { if (l.unit !== "PCS") return { ...l }; const req = pcsReq(p, num(l.per), num(o.qty)); return { ...l, req, actual: req }; });
+}
+function autoComplete(o) {
+  if (S().auto_stages === false || S().auto_stages === "false" || o.status !== "approved") return false;
+  const p = Store.get("products", o.product) || {}, d = today(), at = nowIso(), by = me.full_name, note = L("تلقائياً بعد آخر اعتماد", "Automatic after final approval");
+  o.lines = fixPcs(o).map(l => ({ ...l, actual: l.req }));
+  o.issue_date = d; o.produced = round(num(o.qty), 3); o.done_date = d; o.produced_packs = p.pack_kg ? round(o.qty / p.pack_kg, 2) : null;
+  o.history = [...(o.history || []), { st: "issued", at, by, note }, { st: "running", at, by, note }, { st: "done", at, by, note }];
+  o.status = "done"; o.auto_done = true;
+  return true;
+}
+async function autoMoves(o) {
+  const p = Store.get("products", o.product) || {}, d = o.done_date || today();
+  const moves = o.lines.filter(l => l.issue && l.actual).map(l => ({ id: `${o.no}|i|${l.item}`, date: d, store: String(l.store || S().store_raw), item: l.item, qty: -l.actual, kind: "prod_issue", ref: o.no, note: `${o.product} • ${L("فورمة", "F")} ${o.fno}`, by: me.full_name }));
+  moves.push({ id: `${o.no}|r`, date: d, store: String(p.store || S().store_fg), item: o.product, qty: o.produced, kind: "prod_receipt", ref: o.no, note: `${L("استلام إنتاج", "Production receipt")} • ${o.batch}`, by: me.full_name });
+  await removeMoves(o.no);
+  await Store.putMany("moves", moves);
+  await Store.log("stage", "orders", o.no, `${stageName("approved")} → ${stageName("done")} • ${L("تلقائياً", "auto")}`);
 }
 async function returnOrder(o) {
   const r = await askText(L("سبب الإرجاع للتعديل:", "Reason for returning:"), ""); if (r === null) return;
@@ -333,7 +366,7 @@ async function setStage(o, st, extra = {}, note = "") {
 }
 async function removeMoves(ref) { const ids = Store.list("moves").filter(x => x.ref === ref).map(x => x.id); if (ids.length) await Store.delMany("moves", ids); }
 function issueDlg(o) {
-  const lines = o.lines.map(l => ({ ...l }));
+  const lines = fixPcs(o);
   const bal = balances(S().store_raw);
   const b = openDlg(`📤 ${L("صرف الخامات", "Issue materials")} — ${o.no}`, `<p class="note">${L("راجع الكميات المنصرفة فعلياً من مخزن", "Review actual issued quantities from store")} ${esc(S().store_raw)}. ${L("سيتم خصمها من الرصيد وتسجيلها في الأرشيف.", "They will be deducted and archived.")}</p>
     <div class="tw"><table class="lines"><thead><tr><th>${L("الصنف", "Item")}</th><th class="n">${L("المطلوب", "Required")}</th><th class="n">${L("الرصيد", "On hand")}</th><th>${L("المنصرف فعلياً", "Actual")}</th><th>${L("الوحدة", "Unit")}</th></tr></thead><tbody>

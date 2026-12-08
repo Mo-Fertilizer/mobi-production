@@ -92,8 +92,7 @@ function editProduct(code) {
     if (c && c !== p.code && Store.get("products", c)) w.push(L("⚠ كود المنتج موجود بالفعل", "⚠ Code already exists"));
     const dupA = a && Store.list("products").find(x => x.add_code === a && x.code !== p.code);
     if (dupA) w.push(L("⚠ الكود الإضافي مستخدم للمنتج ", "⚠ Extra code used by ") + dupA.code);
-    const dupN = Store.list("products").find(x => norm(x.name) === norm($("epName").value) && x.code !== p.code);
-    if (dupN) w.push(L("⚠ يوجد منتج بنفس الاسم: ", "⚠ Same name exists: ") + dupN.code);
+
     $("epWarn").innerHTML = w.map(x => `<div class="sum warn">${esc(x)}</div>`).join("");
     return w;
   };
@@ -319,14 +318,14 @@ VIEW_FN["raw/list"] = (m) => {
   m.innerHTML = `<div class="card"><h2>🧪 ${L("الخامات ومواد التعبئة — مخزن", "Raw & packing materials — store")} ${esc(S().store_raw)} <span class="act">${editable() ? `<button class="btn sm green" id="rmNew">➕ ${L("صنف جديد", "New item")}</button>` : ""}${exportBar("rm")}</span></h2>
     <div class="toolbar"><input type="search" class="grow" id="rmQ" placeholder="${L("بحث بالكود أو الاسم أو الكود الإضافي…", "Search…")}">
       <div class="chips">${[["", L("الكل", "All")], ["raw", typName("raw")], ["pack", typName("pack")], ["water", L("ماء", "Water")]].map(([k, v]) => `<button class="chip ${t === k ? "on" : ""}" data-t="${k}">${esc(v)}</button>`).join("")}</div>
-      <select id="rmU"><option value="">${L("كل الحالات", "All")}</option><option value="used">${L("مستخدم في فورمات", "Used in formulas")}</option><option value="unused">${L("غير مستخدم", "Unused")}</option><option value="dup">${L("أسماء مكررة", "Duplicate names")}</option></select></div><div id="rmList"></div></div>`;
+      <select id="rmU"><option value="">${L("كل الحالات", "All")}</option><option value="used">${L("مستخدم في فورمات", "Used in formulas")}</option><option value="unused">${L("غير مستخدم", "Unused")}</option><option value="dup">${L("أكواد مكررة", "Duplicate codes")}</option></select></div><div id="rmList"></div></div>`;
   const cols = [{ k: "code", t: L("الكود", "Code"), f: r => `<code>${esc(r.code)}</code>` }, { k: "name", t: L("الاسم", "Name"), f: r => `<span dir="ltr">${esc(r.name)}</span>${r.dup ? ` <span class="tag red">${L("مكرر", "dup")}</span>` : ""}` }, { k: "typ", t: L("النوع", "Type"), f: r => `<span class="tag ${r.typ === "raw" ? "green" : r.typ === "pack" ? "blue" : "gray"}">${esc(typName(r.typ))}</span>`, x: r => typName(r.typ) }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "uses", t: L("عدد الفورمات", "Formulas"), n: 1, d: 0 }, { k: "bal", t: L("الرصيد", "Stock"), n: 1, d: 2 }, { k: "min_qty", t: L("حد الطلب", "Min"), n: 1, d: 0 }, { k: "issue", t: L("يصرف", "Issued"), c: 1, f: r => r.issue === false ? "—" : "✓", x: r => r.issue === false ? "No" : "Yes" }];
   let rows = [];
   const draw = () => {
     const bal = balances(S().store_raw), use = new Map();
     Store.list("formulas").forEach(f => (f.lines || []).forEach(l => use.set(l.item, (use.get(l.item) || 0) + 1)));
-    const names = new Map(); Store.list("materials").forEach(x => { const k = norm(x.name); names.set(k, (names.get(k) || 0) + 1); });
-    rows = Store.list("materials").map(x => ({ ...x, uses: use.get(x.code) || 0, bal: bal.get(x.code)?.bal || 0, dup: names.get(norm(x.name)) > 1 }))
+    const names = new Map(); Store.list("materials").forEach(x => { const k = codeKey(x.code); names.set(k, (names.get(k) || 0) + 1); });
+    rows = Store.list("materials").map(x => ({ ...x, uses: use.get(x.code) || 0, bal: bal.get(x.code)?.bal || 0, dup: names.get(codeKey(x.code)) > 1 }))
       .filter(r => (!t || r.typ === t) && (!u || (u === "used" ? r.uses : u === "unused" ? !r.uses : r.dup)) && searchMatch(q, r.code, r.name, r.add_code))
       .sort((a, b) => (a.typ > b.typ ? 1 : a.typ < b.typ ? -1 : 0) || a.code.localeCompare(b.code));
     mountTable($("rmList"), cols, rows, { click: r => showMaterial(r.code), rowCls: r => r.active === false ? "off" : r.dup ? "warn" : "" });
@@ -351,6 +350,7 @@ function showMaterial(code) {
 }
 function editMaterial(code) {
   const x0 = code ? Store.get("materials", code) : null;
+  const usedIn = x0 ? Store.list("formulas").filter(f => (f.lines || []).some(l => l.item === x0.code)) : [];
   const x = x0 ? { ...x0 } : { code: "", name: "", unit: "K.G", typ: "raw", store: Number(S().store_raw), issue: true, min_qty: 0, active: true, add_code: "" };
   const b = openDlg(x0 ? `✏️ ${x.code}` : `➕ ${L("صنف خام / تعبئة جديد", "New raw / packing item")}`, `<div class="form">
     <div><label>${L("الكود", "Code")}</label><input id="emC" class="ltr" value="${esc(x.code)}"></div><div><label>${L("النوع", "Type")}</label><select id="emT">${Object.keys(TYP).map(t => `<option value="${t}" ${x.typ === t ? "selected" : ""}>${esc(typName(t))}</option>`).join("")}</select></div>
@@ -361,12 +361,16 @@ function editMaterial(code) {
     <div><label>${L("يصرف من المخزن", "Issued from store")}</label><select id="emI"><option value="1">${L("نعم", "Yes")}</option><option value="0" ${x.issue === false ? "selected" : ""}>${L("لا (مثل الماء)", "No (e.g. water)")}</option></select></div>
     <div><label>${L("الحالة", "Status")}</label><select id="emS"><option value="1">${L("نشط", "Active")}</option><option value="0" ${x.active === false ? "selected" : ""}>${L("موقوف", "Inactive")}</option></select></div></div><div id="emW"></div>
     <div class="foot">${x0 && (isAdmin() || can("m.direct")) ? `<button class="btn red" id="emD">🗑️</button><span class="sp"></span>` : ""}<button class="btn ghost" onclick="closeDlg('dlg2')">${L("إلغاء", "Cancel")}</button><button class="btn green" id="emSv">💾 ${L("حفظ", "Save")}</button></div>`, "", "dlg2");
-  $("emN").oninput = debounce(() => { const d = Store.list("materials").find(y => norm(y.name) === norm($("emN").value) && y.code !== x.code); $("emW").innerHTML = d ? `<div class="sum warn">⚠ ${L("يوجد صنف بنفس الاسم", "Same name exists")}: ${esc(d.code)}</div>` : ""; }, 200);
-  if ($("emD")) $("emD").onclick = async () => { if (Store.list("formulas").some(f => (f.lines || []).some(l => l.item === x.code))) return toast(L("الصنف مستخدم في فورمات — اجعله موقوفاً", "Used in formulas — deactivate instead"), 4000); if (!await ask(L("حذف الصنف؟", "Delete item?"))) return; if (await saveMaster("materials", x0, x0, `${L("حذف خامة", "Delete material")} ${x.code}`, "del")) { closeDlg("dlg2"); closeDlg(); route(true); } };
+  if (usedIn.length) {
+    ["emC", "emT", "emN", "emU", "emI", "emS"].forEach(id => { const e = $(id); if (e) e.disabled = true; });
+    $("emW").innerHTML = `<div class="sum warn">🔒 ${L("هذا الصنف ضمن مكونات", "This item is a component of")} ${usedIn.length} ${L("فورمة", "formulas")} (${esc(usedIn.slice(0, 6).map(f => f.product + " F" + f.fno).join("، "))}${usedIn.length > 6 ? "…" : ""}). ${L("لا يمكن تعديل الكود أو الاسم أو النوع أو الوحدة أو الحالة إلا بعد حذفه من هذه الفورمات. يمكن تعديل حد الطلب والكود الإضافي فقط.", "Code, name, type, unit and status are locked until it is removed from these formulas. Only reorder level and extra code can change.")}</div>`;
+  }
+  if ($("emD")) $("emD").onclick = async () => { if (Store.list("formulas").some(f => (f.lines || []).some(l => l.item === x.code))) return toast(L("🔒 الصنف ضمن مكونات فورمات — احذفه من الفورمات أولاً", "🔒 Used in formulas — remove it from them first"), 4000); if (!await ask(L("حذف الصنف؟", "Delete item?"))) return; if (await saveMaster("materials", x0, x0, `${L("حذف خامة", "Delete material")} ${x.code}`, "del")) { closeDlg("dlg2"); closeDlg(); route(true); } };
   $("emSv").onclick = async () => {
     const n = { ...x, code: $("emC").value.trim(), name: $("emN").value.trim(), typ: $("emT").value, unit: $("emU").value, min_qty: num($("emM").value), add_code: $("emA").value.trim(), issue: $("emI").value === "1", active: $("emS").value === "1" };
     if (!n.code || !n.name) return toast(L("أدخل الكود والاسم", "Enter code and name"));
     if (n.code !== x.code && Store.get("materials", n.code)) return toast(L("الكود موجود", "Code exists"));
+    if (usedIn.length && ["code", "name", "typ", "unit", "issue", "active"].some(k => n[k] !== x0[k] && !(x0[k] === undefined && (k === "active" || k === "issue") && n[k] === true))) return toast(L("🔒 الصنف ضمن مكونات منتجات — لا يمكن تعديل بياناته الأساسية", "🔒 Item is used in formulas — core data is locked"), 4500);
     n.id = n.code;
     if (await saveMaster("materials", n, x0, `${x0 ? L("تعديل خامة", "Edit material") : L("خامة جديدة", "New material")} ${n.code} — ${n.name}`)) { closeDlg("dlg2"); closeDlg(); route(true); }
   };
@@ -433,16 +437,17 @@ function editAddCode(a0) {
   };
 }
 /* ---------- استيراد الأكواد الإضافية من ملف المتكامل (بيانات الأصناف - كود إضافي) ---------- */
-const AC_OK = "سليم", AC_DUP = "كود إضافي مكرر", AC_DUPN = "اسم مكرر", AC_RANGE = "خارج نطاق الترقيم المقترح", AC_NOCODE = "منتج حالي بدون كود إضافي";
+const AC_OK = "سليم", AC_DUP = "كود إضافي مكرر", AC_DUPN = "كود صنف مكرر", AC_RANGE = "خارج نطاق الترقيم المقترح", AC_NOCODE = "منتج حالي بدون كود إضافي";
 const grpOfAdd = (code, item) => { const p = Store.get("products", item); if (p) return p.grp; const c = String(code); if (c.length !== 5) return "Other"; return { "10": "Granular", "11": "Soluble", "12": "Liquid", "13": "Intermediate", "14": "Tablets" }[c.slice(0, 2)] || "Other"; };
 // إعادة حساب حالة كل كود (مكرر / اسم مكرر / خارج النطاق / سليم)
 function acStatuses(list) {
   const byA = new Map(), byN = new Map();
-  list.forEach(a => { if (a.add_code) byA.set(a.add_code, (byA.get(a.add_code) || 0) + 1); const n = norm(a.name); if (n) byN.set(n, (byN.get(n) || 0) + 1); });
+  // المكرر = نفس الكود تماماً؛ الأسماء المتشابهة بأكواد مختلفة ليست مكررة
+  list.forEach(a => { if (a.add_code) byA.set(codeKey(a.add_code), (byA.get(codeKey(a.add_code)) || 0) + 1); const n = codeKey(a.item); if (n) byN.set(n, (byN.get(n) || 0) + 1); });
   list.forEach(a => {
     if (!a.add_code) a.status = AC_NOCODE;
-    else if (byA.get(a.add_code) > 1) a.status = AC_DUP;
-    else if (byN.get(norm(a.name)) > 1) a.status = AC_DUPN;
+    else if (byA.get(codeKey(a.add_code)) > 1) a.status = AC_DUP;
+    else if (byN.get(codeKey(a.item)) > 1) a.status = AC_DUPN;
     else if (!/^1[0-4]\d{3}$/.test(a.add_code) && GROUPS.includes(a.grp)) a.status = AC_RANGE;
     else a.status = AC_OK;
     if (a.resolved_from && a.status === a.resolved_from) a.status = AC_OK; // ملاحظة سبق تمييزها كمعالجة
@@ -482,7 +487,7 @@ async function importAddCodes() {
       <div class="kpi k2"><div class="l">${L("منتجات يتغير كودها الإضافي", "Products code change")}</div><div class="v">${prodUpd.length}</div></div>
     </div>
     ${dups.length ? `<div class="sum bad mt">⚠ ${L("ما زالت هذه الأكواد مكررة في المتكامل (كود إضافي واحد على أكثر من صنف) — يجب تصحيحها هناك:", "Still duplicated in the ERP — fix there:")}${li(dups, a => `<div><code>${esc(a.add_code)}</code> → <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</div>` : `<div class="sum ok mt">✓ ${L("لا توجد أكواد إضافية مكررة", "No duplicate codes")}</div>`}
-    ${dupN.length ? `<div class="sum warn">🔁 ${L("أسماء مكررة", "Duplicate names")}: ${dupN.length}${li(dupN, a => `<div><code>${esc(a.add_code)}</code> <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</div>` : ""}
+    ${dupN.length ? `<div class="sum warn">🔁 ${L("أصناف لها أكثر من كود إضافي", "Items with more than one extra code")}: ${dupN.length}${li(dupN, a => `<div><code>${esc(a.add_code)}</code> <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</div>` : ""}
     ${prodUpd.length ? `<div class="sum">🏷️ ${L("تحديث الكود الإضافي للمنتجات", "Product code updates")}:${li(prodUpd, p => `<div><code>${esc(p.code)}</code> ${esc(p._old || "—")} → <b>${esc(p.add_code)}</b></div>`)}</div>` : ""}
     ${noCode.length ? `<div class="sum warn">📦 ${L("منتجات في الموقع ليس لها كود إضافي في الملف", "Site products without a code in the file")}: ${li(noCode, a => `<div><code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span> — ${L("مقترح", "proposed")} <b>${esc(a.proposed)}</b></div>`)}</div>` : ""}
     ${added.length ? `<details><summary style="cursor:pointer">➕ ${L("الأكواد الجديدة", "New codes")} (${added.length})</summary>${li(added, a => `<div><code>${esc(a.add_code)}</code> <code>${esc(a.item)}</code> <span dir="ltr">${esc(a.name)}</span></div>`)}</details>` : ""}

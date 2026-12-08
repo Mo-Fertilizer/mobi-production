@@ -27,7 +27,9 @@ function BI(t) { const p = LDICT.get(String(t)); const m = DOCMODE || docLang();
 const BIJ = (ar, en) => `\u2068${ar}\u2069 / \u2068${en}\u2069`;
 const docDir = () => (DOCMODE === "en" || (DOCMODE !== "ar" && DOCMODE !== "both" && LANG === "en")) ? "ltr" : (DOCMODE === "both" && LANG === "en" ? "ltr" : "rtl");
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const num = v => { const n = parseFloat(String(v ?? "").replace(/,/g, "")); return isFinite(n) ? n : 0; };
+// يقبل الأرقام العربية (٠١٢…) والفارسية والفاصلة العشرية العربية
+const toLatinDigits = v => String(v ?? "").replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x660).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 0x6F0).replace(/\u066B/g, ".").replace(/[\u066C\u060C]/g, ",");
+const num = v => { const n = parseFloat(toLatinDigits(v).replace(/,/g, "").replace(/\s/g, "")); return isFinite(n) ? n : 0; };
 const fmt = (n, d = 0) => (n == null || n === "" || !isFinite(n)) ? "" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: 0 });
 const fmt2 = n => fmt(n, 2);
 const round = (n, d = 3) => Math.round(num(n) * 10 ** d) / 10 ** d;
@@ -164,7 +166,7 @@ const SET_DEFAULTS = {
   stages: 1, stage_code: "1", stage_name: "خط إنتاج الأسمدة", stage_kind: "آخر مرحلة", op_code: "1", op_name: "الأسمدة",
   branch_code: "1", branch_name: "الرياض", party_code: "1", party_name: "مخصبات زراعية", wo_code: "1", wo_name: "مميز1",
   cost_group: "1", cost_group_name: "عناصر التكلفة", cost_el: "1", cost_el_name: "أخرى", load_unit: "1", load_unit_name: "ساعة",
-  wa_phone: "", require_approval: true, low_stock_alert: true, doc_lang: "both", approval_steps: [], week_start: 0, bal_source: "erp"
+  wa_phone: "", require_approval: true, auto_stages: true, low_stock_alert: true, doc_lang: "both", approval_steps: [], week_start: 0, bal_source: "erp"
 };
 const S = () => ({ ...SET_DEFAULTS, ...(Store.get("settings", "main") || {}) });
 
@@ -494,7 +496,7 @@ function docHtml(title, body, meta = {}) {
   const tit = DOCMODE ? BI(title) : title;
   return `<div class="doc" dir="${docDir()}"><div class="dh"><img src="logo.png"><div><div class="t1">${esc(L(s.company, s.company_en))}</div><div class="t2">${esc(tit)}</div></div>
     <div class="no">${meta.code ? `<span class="acode">${esc(L("الكود الإضافي", "Extra code"))}<b>${esc(meta.code)}</b></span>` : ""}${meta.no ? `<b>${esc(meta.no)}</b>` : ""}${esc(meta.sub || today())}</div></div>${body}
-    <div class="foot"><span>${esc(L(s.app_title, "Production & Stores System"))}</span><span>${L("طبع بواسطة", "Printed by")}: ${esc(me.full_name)} • ${dt(nowIso())}</span></div></div>`;
+    <div class="foot-gap"></div><div class="foot"><span>${esc(L(s.app_title, "Production & Stores System"))}</span><span>${L("طبع بواسطة", "Printed by")}: ${esc(me.full_name)} • ${dt(nowIso())}</span></div></div>`;
 }
 function printDoc(html) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية الطباعة", "No print permission"));
@@ -523,7 +525,10 @@ async function docCanvas(html, landscape) {
   const host = document.createElement("div"); host.className = "pfw"; host.style.cssText = `position:absolute;left:0;top:0;width:${W}px;z-index:-9;visibility:hidden;`;
   host.innerHTML = html; document.body.appendChild(host);
   const el = host.firstElementChild; el.style.width = W + "px"; el.style.boxSizing = "border-box";
-  await document.fonts.ready; const H = Math.ceil(el.getBoundingClientRect().height) + 8;
+  await document.fonts.ready;
+  const pageH = Math.floor(W * (landscape ? 192 / 281 : 279 / 194)) - 10;
+  if (el.getBoundingClientRect().height < pageH) el.style.minHeight = pageH + "px";
+  const H = Math.ceil(el.getBoundingClientRect().height) + 8;
   const xhtml = new XMLSerializer().serializeToString(el); host.remove();
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="pfw" style="width:${W}px"><style>${docCss()}${await fontCss()}</style>${xhtml}</div></foreignObject></svg>`;
   const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
@@ -702,15 +707,42 @@ async function importErpBalances() {
     } catch (e) { $("ebGo").disabled = false; toast("⚠ " + (e.message || e), 5000); }
   };
 }
-function litersOf(p, kg) { if (!p || p.unit !== "LITER") return 0; if (p.liters) return kg * p.liters / 1000; if (p.sg) return kg / p.sg; return 0; }
+// لترات العبوة الواحدة من اسم العبوة (20LTR / 13.3 LTR / 1.5LT)
+function packLitersOf(p) { if (!p) return 0; if (num(p.pack_l) > 0) return num(p.pack_l); const m = String(p.pack || "").match(/([\d.]+)\s*(LTR|LT|L|لتر)\b/i); return m ? num(m[1]) : 0; }
+// اللترات: عدد العبوات × لترات العبوة (مثل المتكامل)، وإلا من الكثافة
+function litersOf(p, kg) { if (!p || p.unit !== "LITER") return 0; const pl = packLitersOf(p); if (pl && p.pack_kg) return kg / p.pack_kg * pl; if (p.liters) return kg * p.liters / 1000; if (p.sg) return kg / p.sg; return 0; }
+function kgFromLiters(p, L) { const pl = packLitersOf(p); if (pl && p.pack_kg) return L / pl * p.pack_kg; if (p.liters) return L * 1000 / p.liters; if (p.sg) return L * p.sg; return L; }
 function packsOf(p, kg) { return p && p.pack_kg ? kg / p.pack_kg : 0; }
+// وحدات إدخال أمر الإنتاج المتاحة للصنف
+function entryModes(p) {
+  const m = [["kg", L("بالكيلو جرام", "By kg"), L("الكمية (كجم)", "Quantity (kg)")]];
+  if (p && (p.unit === "LITER" || packLitersOf(p))) m.push(["l", L("باللتر", "By liters"), L("الكمية (لتر)", "Quantity (liters)")]);
+  if (p && p.pack_kg) m.push(["packs", `${L("بعدد العبوات", "By packs")} (${p.pack || ""})`, `${L("عدد العبوات", "Packs")} (${p.pack || ""})`]);
+  m.push(["t", L("بالطن", "By tonnes"), L("الكمية (طن)", "Quantity (t)")]);
+  return m;
+}
+function kgFromEntry(p, mode, v) { v = num(v); if (mode === "l") return kgFromLiters(p, v); if (mode === "packs") return v * (p.pack_kg || 0); if (mode === "t") return v * 1000; return v; }
+function entryFromKg(p, mode, kg) { if (mode === "l") return round(litersOf(p, kg), 2); if (mode === "packs") return round(packsOf(p, kg), 2); if (mode === "t") return round(kg / 1000, 3); return round(kg, 3); }
+// مواد التعبئة بالقطعة: بعدد العبوات الفعلي (مثلاً 306 عبوة) وليس النسبة لكل 1000 (302.94)
+function pcsReq(p, per, qty) {
+  const raw = per * qty / 1000;
+  if (p && p.pack_kg) {
+    const k = per * p.pack_kg / 1000, kr = Math.round(k);
+    if (kr >= 1 && Math.abs(k - kr) <= 0.15) return kr * Math.ceil(qty / p.pack_kg - 1e-6);
+  }
+  return Math.ceil(raw - 1e-6);
+}
 function calcLines(f, qty) {
+  const p = Store.get("products", f.product);
   return (f.lines || []).map((l, i) => {
     const m = matOf(l.item) || {};
-    const req = round(num(l.qty) * qty / 1000, 3);
-    return { n: i + 1, item: l.item, desc: l.desc || m.name || "", typ: l.typ || m.typ || "raw", unit: l.unit || m.unit || "", per: num(l.qty), req, actual: req, store: m.store || 12, issue: l.typ !== "water" && m.issue !== false };
+    const unit = l.unit || m.unit || "";
+    const req = unit === "PCS" ? pcsReq(p, num(l.qty), qty) : round(num(l.qty) * qty / 1000, 3);
+    return { n: i + 1, item: l.item, desc: l.desc || m.name || "", typ: l.typ || m.typ || "raw", unit, per: num(l.qty), req, actual: req, store: m.store || 12, issue: l.typ !== "water" && m.issue !== false };
   });
 }
+// مفتاح مقارنة الكود: الأكواد المختلفة ولو بحرف أو رقم ليست مكررة؛ يتجاهل فقط المسافات وحالة الأحرف
+const codeKey = c => String(c ?? "").replace(/^'+/, "").replace(/\s+/g, "").toUpperCase();
 function searchMatch(q, ...fields) { if (!q) return true; const n = norm(q); return fields.some(f => norm(f).includes(n)) || fields.some(f => String(f ?? "").toLowerCase().includes(q.toLowerCase())); }
 function addCodeOf(code) { const p = Store.get("products", code); if (p && p.add_code) return p.add_code; const a = Store.list("addcodes").find(x => x.item === code); return a ? a.add_code : ""; }
 
