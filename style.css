@@ -384,3 +384,12 @@ td code, .code { font-size: .8rem; padding: 1px 4px; }
 .sig .sg-nm { color: #1C5596; font-weight: 700; }
 .sg-pad { border: 2px dashed var(--line); border-radius: 12px; background: #fff; touch-action: none; cursor: crosshair; width: 100%; max-width: 520px; height: 180px; display: block; }
 .sg-prev { max-height: 80px; max-width: 260px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: #fff; }
+
+/* ============ طلبات الفروع والعمولة ============ */
+.tag.br-draft { background: #eef2f6; color: var(--navy); } .tag.br-sent { background: rgba(28,85,150,.12); color: var(--navy); } .tag.br-approved { background: rgba(58,165,107,.15); color: #217a48; }
+.tag.br-shipped { background: rgba(18,194,194,.15); color: #0b7f7f; } .tag.br-received { background: rgba(58,165,107,.25); color: #17653a; } .tag.br-rejected { background: rgba(255,122,92,.18); color: #b8452c; } .tag.br-cancelled { background: #eee; color: #777; }
+table.cm-t { width: 100%; border-collapse: collapse; } table.cm-t td, table.cm-t th { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+table.cm-t tr.cm-g td { background: rgba(58,165,107,.12); } :root[data-theme="dark"] table.cm-t tr.cm-g td { background: rgba(58,165,107,.18); }
+table.cm-t tr.cm-u td { color: var(--muted); font-size: .85rem; } table.cm-t tr.cm-tot td { background: var(--navy); color: #fff; font-weight: 800; }
+table.cm-t input.q, table.cm-t select { border: 1px solid #cfe6ea; border-radius: 8px; padding: 5px 7px; background: var(--card); color: var(--text); text-align: end; direction: ltr; }
+table.lines input, table.lines select { border: 1px solid #cfe6ea; border-radius: 8px; padding: 5px 7px; background: var(--card); color: var(--text); max-width: 100%; }

@@ -195,20 +195,28 @@ function drawCalc(p, f, sync) {
   $("nKpis").innerHTML = `<div class="kpis mt">
       <div class="kpi k4"><div class="l">${L("الكمية", "Quantity")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>
       ${p.unit === "LITER" ? `<div class="kpi k2"><div class="l">${L("باللتر", "Liters")}</div><div class="v">${fmt(litersOf(p, num(NO.qty)))}</div></div>` : ""}
-      ${p.pack_kg ? `<div class="kpi k1"><div class="l">${L("عدد العبوات", "Packs")} (${esc(p.pack)})</div><div class="v">${fmt(packsOf(p, num(NO.qty)), 1)}</div></div>` : ""}
-      <div class="kpi k5"><div class="l">${L("إجمالي الخامات (كجم)", "Raw total (kg)")}</div><div class="v">${fmt(rawT, 1)}</div></div>
+      ${p.pack_kg ? `<div class="kpi k1"><div class="l">${L("عدد العبوات", "Packs")} (${esc(p.pack)})</div><div class="v">${fmt(packsOf(p, num(NO.qty)), roundOn() ? 0 : 1)}</div></div>` : ""}
+      <div class="kpi k5"><div class="l">${L("إجمالي الخامات (كجم)", "Raw total (kg)")}</div><div class="v">${fmt(rawT, roundOn() ? 0 : 1)}</div></div>
       <div class="kpi k3"><div class="l">${L("مواد التعبئة (قطعة)", "Packing (pcs)")}</div><div class="v">${fmt(packT, 0)}</div></div>
     </div>`;
   $("nCalc").innerHTML = f ? `<div class="card"><h2>3️⃣ ${L("الخامات المطلوب صرفها من مخزن", "Materials to issue from store")} ${esc(S().store_raw)} <span class="tag teal">${L("كود التشغيلة", "Run code")}: ${esc(f.run_code || f.cost_code || "")}</span></h2>
       ${short.length ? `<div class="sum warn">⚠ ${L("رصيد غير كافٍ لـ", "Insufficient stock for")} ${short.length} ${L("صنف (يمكن المتابعة)", "items (you can continue)")}</div>` : ""}
-      ${tableHtml([{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => `<span class="tag ${r.typ === "raw" ? "green" : r.typ === "pack" ? "blue" : "gray"}">${esc(typName(r.typ))}</span>` }, { k: "per", t: L("لكل 1000", "Per 1000"), n: 1, d: 3 }, { k: "req", t: L("الكمية المطلوبة", "Required"), n: 1, d: 3 }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "bal", t: L("الرصيد الحالي", "On hand"), n: 1, d: 2, f: r => r.issue ? fmt(bal.get(r.item)?.bal || 0, 2) : "—" }], lines, { rowCls: r => (short.includes(r) ? "warn" : r.issue ? "" : "off") })}
+      ${tableHtml([{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => `<span class="tag ${r.typ === "raw" ? "green" : r.typ === "pack" ? "blue" : "gray"}">${esc(typName(r.typ))}</span>` }, { k: "per", t: L("لكل 1000", "Per 1000"), n: 1, d: 3 }, { k: "req", t: L("الكمية المطلوبة", "Required"), n: 1, d: qd() }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "bal", t: L("الرصيد الحالي", "On hand"), n: 1, d: 2, f: r => r.issue ? fmt(bal.get(r.item)?.bal || 0, 2) : "—" }], lines, { rowCls: r => (short.includes(r) ? "warn" : r.issue ? "" : "off") })}
       <div class="row mt"><span class="sp"></span>
         <button class="btn ghost" onclick="NO=null;go('prod','orders')">${L("إلغاء", "Cancel")}</button>
+        ${can("x.export") ? `<button class="btn ghost" id="nPrint">🖨️ ${L("طباعة قبل الحفظ", "Print before saving")}</button><button class="btn ghost" id="nPdf">📕 PDF</button>` : ""}
         <button class="btn" id="nSave">💾 ${L("حفظ كمسودة", "Save draft")}</button>
         ${canApprove({ status: "draft", appr: [] }) ? `<button class="btn green" id="nSaveA">✅ ${apprSteps().length ? L("حفظ واعتماد", "Save & approve") + " (" + esc(stepName(apprSteps()[0])) + ")" : L("حفظ واعتماد", "Save & approve")}</button>` : ""}
       </div></div>` : "";
   if ($("nSave")) $("nSave").onclick = () => { sync(); saveOrder(p, f, calcLines(f, num(NO.qty)), false); };
+  if ($("nPrint")) $("nPrint").onclick = () => { sync(); if (!(num(NO.qty) > 0)) return toast(L("أدخل كمية صحيحة", "Enter a valid quantity")); printDoc(withDoc(() => orderDocHtml(previewOrder(p, f)))); };
+  if ($("nPdf")) $("nPdf").onclick = () => { sync(); if (!(num(NO.qty) > 0)) return toast(L("أدخل كمية صحيحة", "Enter a valid quantity")); savePdf(withDoc(() => orderDocHtml(previewOrder(p, f))), `${L("مسودة", "Draft")}_${p.code}`); };
   if ($("nSaveA")) $("nSaveA").onclick = () => { sync(); saveOrder(p, f, calcLines(f, num(NO.qty)), true); };
+}
+// نسخة للطباعة قبل الحفظ (بدون رقم أمر؛ تظهر «غير محفوظ — مسودة للمراجعة»)
+function previewOrder(p, f) {
+  const s = S(), yr = (NO.date || today()).slice(0, 4), run = f.run_code || f.cost_code || p.code, old = NO.id ? Store.get("orders", NO.id) : null;
+  return { ...(old || {}), id: old ? old.id : "", no: old ? old.no : L("غير محفوظ — مسودة للمراجعة", "Not saved — draft for review"), status: "draft", appr: [], date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, batch: NO.batch || (old ? old.batch : s.batch_pattern.replace("{RUN}", run).replace("{YY}", yr.slice(2)).replace("{YYYY}", yr).replace("{MM}", (NO.date || today()).slice(5, 7)).replace("{SEQ}", "___").replace("{CODE}", p.code)), notes: NO.notes || "", lines: calcLines(f, num(NO.qty)), created_by: me.email, created_by_name: me.full_name, history: [] };
 }
 async function saveOrder(p, f, lines, approve) {
   if (!(num(NO.qty) > 0)) return toast(L("أدخل كمية صحيحة", "Enter a valid quantity"));
@@ -238,13 +246,13 @@ async function saveOrder(p, f, lines, approve) {
 function orderDocHtml(o) {
   const p = Store.get("products", o.product) || {}, f = Store.get("formulas", o.formula_id) || {}, s = S();
   const showAct = stageIdx(o.status) >= 2 && o.status !== "cancelled";
-  const rows = o.lines.map(l => `<tr><td>${l.n}</td><td style="direction:ltr">${esc(l.item)}</td><td style="direction:ltr;text-align:start">${esc(l.desc)}</td><td>${esc(typName(l.typ))}</td><td style="direction:ltr;text-align:end">${fmt(l.per, 3)}</td><td style="direction:ltr;text-align:end">${fmt(l.req, 3)}</td>${showAct ? `<td style="direction:ltr;text-align:end">${l.issue ? fmt(l.actual, 3) : "—"}</td>` : ""}<td>${esc(l.unit)}</td><td>${l.issue ? esc(l.store) : "—"}</td></tr>`).join("");
+  const rows = o.lines.map(l => `<tr><td>${l.n}</td><td style="direction:ltr">${esc(l.item)}</td><td style="direction:ltr;text-align:start">${esc(l.desc)}</td><td>${esc(typName(l.typ))}</td><td style="direction:ltr;text-align:end">${fmt(l.per, 3)}</td><td style="direction:ltr;text-align:end">${fmt(l.req, qd())}</td>${showAct ? `<td style="direction:ltr;text-align:end">${l.issue ? fmt(l.actual, qd()) : "—"}</td>` : ""}<td>${esc(l.unit)}</td><td>${l.issue ? esc(l.store) : "—"}</td></tr>`).join("");
   return docHtml(L("أمر إنتاج — صرف خامات حسب الفورمة المعتمدة", "Production order — material issue per approved formula"), `
     <div class="kv">
       <div><b>${L("الكود الإضافي", "Extra code")}</b><b style="font-size:15px;color:#1a6f95">${esc(p.add_code || "—")}</b></div><div><b>${L("المنتج", "Product")}</b><span dir="ltr">${esc(o.product)}</span></div><div><b>${L("الاسم", "Name")}</b><span dir="ltr">${esc(p.name || o.pname)}</span></div>
       <div><b>${L("المجموعة", "Group")}</b>${esc(o.grp || p.grp)}</div><div><b>${L("التاريخ", "Date")}</b>${esc(o.date)}</div>
       <div><b>${L("الفورمة", "Formula")}</b>${o.fno} — ${esc(o.formula_name || "")}</div><div><b>${L("كود التشغيلة", "Run code")}</b><span dir="ltr">${esc(o.run_code)}</span></div><div><b>${L("رقم التشغيلة", "Batch")}</b><span dir="ltr">${esc(o.batch)}</span></div>
-      <div><b>${L("الكمية", "Qty")}</b>${fmt(o.qty)} ${L("كجم", "kg")}</div>${o.liters ? `<div><b>${L("باللتر", "Liters")}</b>${fmt(o.liters)}</div>` : ""}${o.packs ? `<div><b>${L("العبوات", "Packs")}</b>${fmt(o.packs, 1)} × ${esc(o.pack || "")}</div>` : ""}
+      <div><b>${L("الكمية", "Qty")}</b>${fmt(o.qty)} ${L("كجم", "kg")}</div>${o.liters ? `<div><b>${L("باللتر", "Liters")}</b>${fmt(o.liters)}</div>` : ""}${o.packs ? `<div><b>${L("العبوات", "Packs")}</b>${fmt(o.packs, roundOn() ? 0 : 1)} × ${esc(o.pack || "")}</div>` : ""}
       <div><b>${L("رقم القائمة", "List no")}</b>${esc(o.list_no || f.list_no || "")}</div><div><b>${L("مخزن الصرف", "Issue store")}</b>${esc(s.store_raw)}</div><div><b>${L("مخزن الاستلام", "Receive store")}</b>${esc(p.store || s.store_fg)}</div>
       <div><b>${L("المرحلة", "Stage")}</b>${esc(stageName(o.status))}</div>${o.produced != null ? `<div><b>${L("المنتج الفعلي", "Produced")}</b>${fmt(o.produced)} ${L("كجم", "kg")}</div>` : ""}${o.erp_no ? `<div><b>${L("رقم مستند المتكامل", "ERP doc")}</b>${esc(o.erp_no)}</div>` : ""}
     </div>
@@ -264,7 +272,7 @@ function showOrder(id) {
     <div class="grid g3" style="margin-top:0">
       <div class="sum"><div class="note">${L("المنتج", "Product")}</div><code>${esc(o.product)}</code> <b dir="ltr">${esc(prodName(o.product))}</b></div>
       <div class="sum"><div class="note">${L("الفورمة / كود التشغيلة", "Formula / run code")}</div>${L("فورمة", "F")} ${o.fno} • <code>${esc(o.run_code)}</code> • ${L("تشغيلة", "Batch")} <code>${esc(o.batch)}</code></div>
-      <div class="sum"><div class="note">${L("الكمية", "Quantity")}</div><b>${fmt(o.qty)}</b> ${L("كجم", "kg")} ${o.liters ? `• ${fmt(o.liters)} ${L("لتر", "L")}` : ""} ${o.packs ? `• ${fmt(o.packs, 1)} ${L("عبوة", "packs")}` : ""} ${o.produced != null ? `<br>${L("الفعلي", "Actual")}: <b>${fmt(o.produced)}</b>` : ""}${o.erp_no ? `<br>${L("رقم المتكامل", "ERP no")}: <b>${esc(o.erp_no)}</b>` : ""}</div>
+      <div class="sum"><div class="note">${L("الكمية", "Quantity")}</div><b>${fmt(o.qty)}</b> ${L("كجم", "kg")} ${o.liters ? `• ${fmt(o.liters)} ${L("لتر", "L")}` : ""} ${o.packs ? `• ${fmt(o.packs, roundOn() ? 0 : 1)} ${L("عبوة", "packs")}` : ""} ${o.produced != null ? `<br>${L("الفعلي", "Actual")}: <b>${fmt(o.produced)}</b>` : ""}${o.erp_no ? `<br>${L("رقم المتكامل", "ERP no")}: <b>${esc(o.erp_no)}</b>` : ""}</div>
     </div>
     <div class="row" style="margin:6px 0 10px">
       ${can2("o.new", "draft") ? `<button class="btn ghost sm" data-a="edit">✏️ ${L("تعديل", "Edit")}</button>` : ""}
@@ -286,7 +294,7 @@ function showOrder(id) {
     <details class="mt"><summary style="cursor:pointer;font-weight:800;color:var(--navy)">🕓 ${L("سجل المراحل", "Stage history")}</summary>
       <div class="mt">${(o.history || []).map(h => `<div class="sum">${stageTag(h.st)} ${esc(h.by || "")} • ${dt(h.at)} ${h.note ? "— " + esc(h.note) : ""}</div>`).join("")}</div></details>`, "wide");
   const showAct = stageIdx(st) >= 2 && st !== "cancelled";
-  const cols = [{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => esc(typName(r.typ)), x: r => typName(r.typ) }, { k: "per", t: L("لكل 1000", "Per 1000"), n: 1, d: 3 }, { k: "req", t: L("المطلوب", "Required"), n: 1, d: 3, sum: 1 }];
+  const cols = [{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => esc(typName(r.typ)), x: r => typName(r.typ) }, { k: "per", t: L("لكل 1000", "Per 1000"), n: 1, d: 3 }, { k: "req", t: L("المطلوب", "Required"), n: 1, d: qd(), sum: 1 }];
   if (showAct) cols.push({ k: "actual", t: L("المنصرف فعلياً", "Issued"), n: 1, d: 3, sum: 1 }, { k: "diff", t: L("الفرق", "Diff"), n: 1, d: 3, f: r => { const d = round(r.actual - r.req); return d ? `<b style="color:${d > 0 ? "var(--red)" : "var(--green)"}">${fmt(d, 3)}</b>` : "0"; }, x: r => round(r.actual - r.req) });
   cols.push({ k: "unit", t: L("الوحدة", "Unit") }, { k: "store", t: L("المخزن", "Store"), c: 1, f: r => r.issue ? esc(r.store) : "—" });
   mountTable($("odLines"), cols, o.lines, { rowCls: r => r.issue ? "" : "off" });
