@@ -236,7 +236,7 @@ const PERM_TREE = () => [
   [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.cost", L("التكاليف وأسعار الخامات", "Costs & prices")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
   [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
   [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")], ["s.min", L("تحديد الحد الأدنى للطلب", "Set reorder levels")], ["s.purchase", L("إنشاء ومتابعة طلبات الشراء", "Create purchase requests")], ["s.price", L("تحديث أسعار الخامات", "Update prices")]]],
-  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
+  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.plist", L("شاشة قائمة الأسعار", "Price list screen")], ["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
   ...(() => { const br = branchesSorted(); return br.length ? [[L("الفروع المسئول عنها", "Branches in charge"), br.map(b => ["br:" + b.code, `${b.code} • ${b.name}`])]] : []; })(),
   [L("العمولة والمبيعات", "Commission & sales"), [["v.comm", L("شاشة العمولة والمبيعات", "Commission screen")], ["c.edit", L("إعداد العمولة (المحاسب)", "Prepare commission (accountant)")], ["c.review", L("مراجعة العمولة", "Review commission")], ["c.approve", L("اعتماد المدير العام للعمولة", "GM approval of commission")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
@@ -387,14 +387,15 @@ const VIEWS = () => [
   { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["cost", L("تكلفة المنتجات", "Product costs")], ["profit", L("الربحية", "Profitability")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["purchase", L("طلبات الشراء", "Purchase requests")], ["prices", L("أسعار الخامات", "Prices")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
-  { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
-  { id: "branch", ic: "🏬", t: L("طلبات الفروع", "Branch requests"), p: "v.branch", subs: [["list", L("الطلبات", "Requests")], ["new", L("➕ طلب تحويل جديد", "➕ New request"), () => can("b.request") || can("b.manage")], ["plist", L("💲 قائمة الأسعار", "💲 Price list")], ["rep", L("التقارير", "Reports")], ["setup", L("الفروع", "Branches"), () => can("b.manage")]] },
+  { id: "plist", ic: "💲", t: L("قائمة الأسعار", "Price list"), p: "v.plist", subs: [["list", L("قائمة الأسعار", "Price list")], ["branches", L("الفروع وأكوادها", "Branches & codes"), () => can("b.manage")]] },
   { id: "comm", ic: "💰", t: L("العمولة والمبيعات", "Commission & sales"), p: "v.comm", subs: [["calc", L("احتساب العمولة", "Calculate")], ["list", L("سجل العمولات", "Commission records")], ["sales", L("تقرير المبيعات والتحصيلات", "Sales & collections")], ["setup", L("النسب والمستفيدون", "Rates & beneficiaries"), () => can("c.edit")]] },
-  { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
   { id: "reports", ic: "📊", t: L("مركز التقارير", "Reports"), p: "v.reports" },
+  { id: "branch", ic: "🏬", t: L("طلبات الفروع", "Branch requests"), p: "v.branch", subs: [["list", L("الطلبات", "Requests")], ["new", L("➕ طلب تحويل جديد", "➕ New transfer request"), () => can("b.request") || can("b.manage")], ["rep", L("التقارير", "Reports")]] },
+  { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
+  { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
   { id: "admin", ic: "🛡️", t: L("الإدارة", "Admin"), p: "_admin", subs: [["approvals", L("طلبات الاعتماد", "Approvals")], ["users", L("المستخدمون والصلاحيات", "Users & permissions")], ["settings", L("الإعدادات", "Settings")], ["log", L("سجل التعديلات", "Change log")]] }
 ];
-const canView = v => v.p === "_admin" ? (isAdmin() || can("v.log")) : can(v.p);
+const canView = v => v.p === "_admin" ? (isAdmin() || can("v.log")) : v.id === "plist" ? (can("v.plist") || can("v.branch") || can("s.plist") || can("b.manage")) : can(v.p);
 const VIEW_FN = {};
 function cur() { const [v, s] = (location.hash.slice(1) || "").split("/"); return { v, s }; }
 function go(v, s) { const h = "#" + v + (s ? "/" + s : ""); if (location.hash === h) route(); else location.hash = h; }
@@ -436,6 +437,7 @@ function route(keepScroll) {
   if (!me) return;
   const views = VIEWS().filter(canView);
   let { v, s } = cur();
+  if (v === "branch" && s === "plist") { v = "plist"; s = "list"; } else if (v === "branch" && s === "setup") { v = "plist"; s = "branches"; }
   let V = views.find(x => x.id === v) || views[0];
   if (!V) { $("main").innerHTML = `<div class="card empty">${L("لا توجد شاشات مسموحة لهذا المستخدم", "No screens allowed")}</div>`; return; }
   if (V.subs && !V.subs.find(x => x[0] === s && (!x[2] || x[2]()))) s = V.subs[0][0];
@@ -534,13 +536,17 @@ async function docCanvas(html, landscape) {
   await document.fonts.ready;
   const pageH = Math.floor(W * (landscape ? 192 / 281 : 279 / 194)) - 10;
   if (el.getBoundingClientRect().height < pageH) el.style.minHeight = pageH + "px";
+  const fit = el.dataset.fit === "1"; // مستند يجب أن يكون في صفحة واحدة (مثل قائمة الأسعار)
   const H = Math.ceil(el.getBoundingClientRect().height) + 8;
   const xhtml = new XMLSerializer().serializeToString(el); host.remove();
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="pfw" style="width:${W}px"><style>${docCss()}${await fontCss()}</style>${xhtml}</div></foreignObject></svg>`;
   const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
   await img.decode(); await new Promise(r => setTimeout(r, 60));
-  const cv = document.createElement("canvas"); cv.width = W * sc; cv.height = H * sc;
-  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.scale(sc, sc); cx.drawImage(img, 0, 0);
+  const cv = document.createElement("canvas");
+  const k = fit && H > pageH ? pageH / H : 1; // تصغير ليسع صفحة A4 واحدة
+  cv.width = W * sc; cv.height = (k < 1 ? pageH : H) * sc;
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.scale(sc, sc);
+  if (k < 1) cx.drawImage(img, (W - W * k) / 2, 0, W * k, H * k); else cx.drawImage(img, 0, 0);
   cv.toDataURL("image/png").slice(0, 10); // يتأكد أن الصورة قابلة للتصدير
   return cv;
 }

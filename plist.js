@@ -73,7 +73,7 @@ function plPriceMap(list) {
 
 /* ============================ عرض القائمة الحالية ============================ */
 let PLV = null; // القائمة المعروضة/المعدلة
-VIEW_FN["branch/plist"] = (m) => {
+VIEW_FN["plist/list"] = (m) => {
   const cur = plCurrent(), all = plAll();
   const show = PLV && Store.get("plist", PLV) ? Store.get("plist", PLV) : (cur || (canPL() ? all[0] : null));
   if (cur && show && show.id === cur.id) plMarkSeen();
@@ -137,18 +137,18 @@ function plEdit(id, pre) {
     if (pub) Object.assign(L0, { status: "published", published_by: me.full_name, published_email: me.email, published_at: nowIso() });
     await Store.put("plist", L0); await Store.log(pub ? "publish" : "update", "plist", L0.id, `${L0.items.length} ${L("صنف", "items")}${pub ? " • " + L("نشر للفروع", "published") : ""}`);
     closeDlg(); PLV = L0.id; toast(pub ? L("📢 تم نشر قائمة الأسعار — تظهر لكل الفروع الآن", "📢 Published to all branches") : L("✓ تم الحفظ", "✓ Saved"), 4000);
-    if (location.hash !== "#branch/plist") go("branch", "plist"); else route(true);
+    if (location.hash !== "#plist/list") go("plist", "list"); else route(true);
   };
   $("peSv").onclick = () => save(false); $("pePub").onclick = () => save(true);
 }
 
 /* ---------- ملف التحديث (Excel) ---------- */
-const PL_H = ["النوع", "المركب", "الكود", "العبوة", "سعر الجملة", "سعر القطاعي", "الوحدة (طن/عبوة/سطل/جركن/جالون/كرتون/كجم/لتر)", "عبوات في الوحدة", "أكواد منتجات الموقع المرتبطة (يفصل بينها ،)"];
+const PL_H = ["النوع\nType", "المركب\nCompound", "الكود\nCode", "العبوة\nPack", "سعر الجملة\nWholesale price", "سعر القطاعي\nRetail price", "الوحدة (طن/عبوة/سطل/جركن/جالون/كرتون/كجم/لتر)\nUnit (t/pack/pail/can/gallon/carton/kg/L)", "عبوات في الوحدة\nPacks per unit", "أكواد منتجات الموقع المرتبطة (يفصل بينها ،)\nLinked site product codes"];
 function plTemplate(Lx) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const aoa = [["أسعار المركبات في", Lx.date], [], PL_H, ...(Lx.items || []).map(it => [it.grp, it.name, it.code, it.pack, num(it.whole), num(it.retail), (PL_UNITS().find(u => u[0] === it.unit) || [, it.unit])[1], num(it.per_unit) || 1, (it.prods || []).join("، ")]), [], ["ملاحظات القائمة:"], ...(Lx.notes || PL_NOTES).map(n => [n])];
+  const aoa = [["أسعار المركبات في / Price list as of", Lx.date], [], PL_H, ...(Lx.items || []).map(it => [it.grp, it.name, it.code, it.pack, num(it.whole), num(it.retail), (PL_UNITS().find(u => u[0] === it.unit) || [, it.unit])[1], num(it.per_unit) || 1, (it.prods || []).join("، ")]), [], ["ملاحظات القائمة: / Notes:"], ...(Lx.notes || PL_NOTES).map(n => [n, PL_NOTES.indexOf(n) >= 0 ? PL_NOTES_EN[PL_NOTES.indexOf(n)] : ""])];
   const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 20 }, { wch: 44 }, { wch: 16 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 32 }];
-  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "قائمة الأسعار");
+  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "قائمة الأسعار Price list");
   XLSX.writeFile(wb, `Price_List_Update_${today()}.xlsx`); Store.log("export", "plist", Lx.id || "", "template");
   toast(L("✓ عدّل الأسعار في الملف ثم استورده — ستُفتح كمسودة للمراجعة قبل النشر", "✓ Edit prices then import"), 5000);
 }
@@ -179,17 +179,34 @@ async function plImport(file) {
   } catch (e) { toast("⚠ " + (e.message || e), 6000); }
 }
 
-/* ---------- نموذج الطباعة (بنفس شكل الورقة المعتمدة) ---------- */
+/* ---------- نموذج الطباعة: صفحة A4 واحدة، عربي + إنجليزي، ملاحظات + اعتماد الرئيس التنفيذي ---------- */
+const PL_NOTES_EN = ["Prices are subject to market conditions, reviewed monthly, and change with raw-material prices and availability.", "Granular fertilizer prices are ex-factory Riyadh, except granular potassium sulphate.", "Soluble, liquid and suspension fertilizer prices are delivered to the Kingdom's regions, minimum 25 tonnes or multiples.", "The sales, collection and discount policy (attached) is an integral part of this price list."];
+const PL_GRP_EN = { "أسمدة نافكال حبيبية": "Granular", "أسمدة نافكال ذوابة": "Soluble", "أسمدة نافكال معلقة": "Suspension", "أسمدة نافكال سائلة": "Liquid" };
 function plDocHtml(Lx) {
+  const both = DOCMODE !== "ar" && DOCMODE !== "en", en = DOCMODE === "en";
+  const T = (ar, e) => en ? e : both ? `${ar}<small class="pl-en">${e}</small>` : ar;
   const groups = []; (Lx.items || []).forEach(it => { const g = groups.find(x => x.grp === it.grp); if (g) g.items.push(it); else groups.push({ grp: it.grp, items: [it] }); });
-  const AR_U = { t: "طن", pack: "عبوة", pail: "سطل", can: "جركن", gallon: "جالون", carton: "كرتون", kg: "كجم", l: "لتر" }, EN_U = { t: "t", pack: "pack", pail: "pail", can: "can", gallon: "gal", carton: "ctn", kg: "kg", l: "L" };
-  const unit = it => (DOCMODE === "en" ? `SAR/${EN_U[it.unit] || it.unit}` : `ريال/${AR_U[it.unit] || it.unit}`);
-  const body = groups.map(g => g.items.map((it, i) => `<tr>${i === 0 ? `<td rowspan="${g.items.length}" style="writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-weight:800;background:#eaf4f3;width:26px">${esc(g.grp)}</td>` : ""}<td>${esc(it.name)}</td><td style="direction:ltr;text-align:center">${esc(it.code || "")}</td><td style="text-align:center">${esc(it.pack || "")}</td><td style="text-align:center;font-weight:800">${fmt(it.whole, 2)} ${unit(it)}</td><td style="text-align:center;font-weight:800">${fmt(it.retail, 2)} ${unit(it)}</td></tr>`).join("")).join("");
-  return docHtml(`${Lx.title || "أسعار المركبات"} ${L("في", "as of")} ${String(Lx.date).replace(/-/g, "/")}`, `
-    <h3 style="text-align:center;border:0;font-size:17px">${esc(Lx.title || "أسعار المركبات")} ${L("في", "as of")} ${esc(String(Lx.date).replace(/-/g, "/"))}</h3>
-    <table><thead><tr><th>${L("النوع", "Type")}</th><th>${L("المركب", "Compound")}</th><th>${L("الكود", "Code")}</th><th>${L("العبوة", "Pack")}</th><th>${L("جملة", "Wholesale")}</th><th>${L("قطاعي", "Retail")}</th></tr></thead><tbody>${body}</tbody></table>
-    <ul style="font-size:11.5px;font-weight:700;margin-top:8px;padding-inline-start:18px">${(Lx.notes || []).map(n => `<li>${esc(n)}</li>`).join("")}</ul>
-    <div class="sig" style="grid-template-columns:1fr 1fr">${Lx.published_by ? sigCell(L("اعتماد ونشر", "Approved & published"), Lx.published_by, Lx.published_email) : `<div>${L("اعتماد ونشر", "Approved & published")}<br>&nbsp;</div>`}<div>${L("الرئيس التنفيذي", "CEO")}<br>&nbsp;</div></div>`, { no: Lx.date, sub: Lx.status === "published" ? L("منشورة", "Published") : L("مسودة", "Draft") });
+  const AR_U = { t: "طن", pack: "عبوة", pail: "سطل", can: "جركن", gallon: "جالون", carton: "كرتون", kg: "كجم", l: "لتر" }, EN_U = { t: "Tonne", pack: "Pack", pail: "Pail", can: "Can", gallon: "Gallon", carton: "Carton", kg: "kg", l: "L" };
+  const uN = it => en ? (EN_U[it.unit] || it.unit) : both ? `${AR_U[it.unit] || it.unit} <small class="pl-en">${EN_U[it.unit] || it.unit}</small>` : (AR_U[it.unit] || it.unit);
+  const pr = v => fmt(v, Math.round(num(v) * 100) % 100 ? 2 : 0);
+  const packEn = t => String(t || "").replace(/كجم/g, "kg").replace(/لتر/g, "L").replace(/كرتون/g, "Carton");
+  const PAL = ["#e8f3ec", "#e7f0f8", "#fbf3e2", "#f3eaf6", "#eaf4f3"];
+  let n = 0;
+  const body = groups.map((g, gi) => g.items.map((it, i) => `<tr style="background:${i % 2 ? "#fff" : "#fbfdfd"}">${i === 0 ? `<td rowspan="${g.items.length}" class="pl-g" style="background:${PAL[gi % PAL.length]}"><div>${esc(en ? (PL_GRP_EN[g.grp] || g.grp) : g.grp)}${both && PL_GRP_EN[g.grp] ? `<br><small>${PL_GRP_EN[g.grp]}</small>` : ""}</div></td>` : ""}<td class="pl-c">${++n}</td><td class="pl-nm">${esc(it.name)}</td><td class="pl-cd">${esc(it.code || "—")}</td><td class="pl-c">${esc(en ? packEn(it.pack) : it.pack || "")}</td><td class="pl-c">${uN(it)}</td><td class="pl-p">${pr(it.whole)}</td><td class="pl-p">${pr(it.retail)}</td></tr>`).join("")).join("");
+  const notes = (Lx.notes && Lx.notes.length ? Lx.notes : PL_NOTES);
+  const noteEn = t => { const k = PL_NOTES.indexOf(t); return k >= 0 ? PL_NOTES_EN[k] : ""; };
+  const dateS = String(Lx.date).replace(/-/g, "/");
+  const ttl = Lx.title || "أسعار المركبات";
+  const ceo = S().ceo_name || "";
+  const html = docHtml(`${ttl} ${L("في", "as of")} ${dateS}`, `
+    <div class="pl-band"><div><b>${en ? "Product Price List" : esc(ttl)}</b>${both ? `<span>Product Price List</span>` : ""}</div><div class="pl-dt">${T("سارية اعتباراً من", "Effective from")}<b>${esc(dateS)}</b></div></div>
+    <table class="pl-t"><thead><tr><th style="width:40px">${T("النوع", "Type")}</th><th style="width:22px">${en ? "#" : "م"}</th><th>${T("المركب", "Compound")}</th><th>${T("الكود", "Code")}</th><th>${T("العبوة", "Pack")}</th><th>${T("الوحدة", "Unit")}</th><th>${T("سعر الجملة", "Wholesale")}<small class="pl-en">${en ? "SAR" : both ? "ريال / SAR" : "ريال"}</small></th><th>${T("سعر القطاعي", "Retail")}<small class="pl-en">${en ? "SAR" : both ? "ريال / SAR" : "ريال"}</small></th></tr></thead><tbody>${body}</tbody></table>
+    <div class="pl-bot">
+      <div class="pl-notes"><div class="pl-nh">${T("ملاحظات", "Notes")}</div><ol>${notes.map(t => `<li>${en && noteEn(t) ? esc(noteEn(t)) : esc(t)}${both && noteEn(t) ? `<small class="pl-en">${esc(noteEn(t))}</small>` : ""}</li>`).join("")}</ol></div>
+      <div class="pl-ceo"><div class="pl-nh">${T("اعتماد الرئيس التنفيذي", "CEO approval")}</div>${ceo ? `<div class="pl-cn">${esc(ceo)}</div>` : ""}${sigOf(emailByName(ceo)) && ceo ? `<img class="sg-img" src="${sigOf(emailByName(ceo))}" alt="">` : `<div class="pl-sl">${T("التوقيع", "Signature")}</div>`}<div class="pl-st">${T("الختم", "Stamp")}</div></div>
+    </div>
+    ${Lx.published_by ? `<div class="pl-pub">${en ? "Prepared & published by" : both ? "أُعدت ونُشرت بواسطة / Prepared & published by" : "أُعدت ونُشرت بواسطة"}: <b>${esc(Lx.published_by)}</b>${Lx.published_at ? " • " + esc(dt(Lx.published_at)) : ""}</div>` : ""}`, { no: dateS, sub: Lx.status === "published" ? L("منشورة للفروع", "Published") : L("مسودة", "Draft") });
+  return html.replace('<div class="doc"', '<div class="doc pl1" data-fit="1"');
 }
 
 /* ============================ الربحية ============================ */
@@ -205,7 +222,7 @@ VIEW_FN["fg/profit"] = (m) => {
   }).filter(x => searchMatch(PRF.q, x.code, x.name, x.add_code, x.plname));
   const pc = v => v == null ? "—" : `<b style="color:${v < 0 ? "#b8452c" : v < 10 ? "#8a5a00" : "#217a48"}">${fmt(v, 1)}%</b>`;
   m.innerHTML = `<div class="card"><h2>📈 ${L("ربحية المنتجات (سعر البيع مقابل تكلفة الفورمة)", "Product profitability")} <span class="act">${exportBar("prf")}</span></h2>
-    ${cur ? `<div class="sum">💲 ${L("الأسعار من قائمة", "Prices from list")} <b>${esc(cur.date)}</b> • ${L("مرتبط", "linked")} ${pm.size} ${L("منتج", "products")} <a href="#branch/plist">${L("فتح قائمة الأسعار", "Open price list")}</a></div>` : `<div class="sum warn">⚠ ${L("لم تُنشر قائمة أسعار بعد", "No published price list")} — <a href="#branch/plist">${L("إنشاء القائمة", "Create")}</a></div>`}
+    ${cur ? `<div class="sum">💲 ${L("الأسعار من قائمة", "Prices from list")} <b>${esc(cur.date)}</b> • ${L("مرتبط", "linked")} ${pm.size} ${L("منتج", "products")} <a href="#plist/list">${L("فتح قائمة الأسعار", "Open price list")}</a></div>` : `<div class="sum warn">⚠ ${L("لم تُنشر قائمة أسعار بعد", "No published price list")} — <a href="#plist/list">${L("إنشاء القائمة", "Create")}</a></div>`}
     <div class="toolbar"><input type="search" class="grow" id="prQ" value="${esc(PRF.q)}" placeholder="${L("بحث…", "Search…")}"><label>${L("السعر والتكلفة لكل", "Per")} <select id="prU"><option value="kg">${L("كيلو", "kg")}</option><option value="pack" ${PRF.u === "pack" ? "selected" : ""}>${L("عبوة", "pack")}</option><option value="t" ${PRF.u === "t" ? "selected" : ""}>${L("طن", "tonne")}</option></select></label></div>
     <p class="note">${L("التكلفة = تكلفة الفورمة الافتراضية من أسعار الخامات (شاشة التكاليف). الهامش = (سعر البيع − التكلفة) ÷ سعر البيع. الأسعار كما في القائمة (بدون الضريبة).", "Cost = default formula cost. Margin = (price − cost) ÷ price.")}</p><div id="prT"></div></div>`;
   const d = PRF.u === "kg" ? 3 : 2;

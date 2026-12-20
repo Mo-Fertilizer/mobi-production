@@ -393,3 +393,32 @@ table.cm-t tr.cm-g td { background: rgba(58,165,107,.12); } :root[data-theme="da
 table.cm-t tr.cm-u td { color: var(--muted); font-size: .85rem; } table.cm-t tr.cm-tot td { background: var(--navy); color: #fff; font-weight: 800; }
 table.cm-t input.q, table.cm-t select { border: 1px solid #cfe6ea; border-radius: 8px; padding: 5px 7px; background: var(--card); color: var(--text); text-align: end; direction: ltr; }
 table.lines input, table.lines select { border: 1px solid #cfe6ea; border-radius: 8px; padding: 5px 7px; background: var(--card); color: var(--text); max-width: 100%; }
+
+/* ===== قائمة الأسعار: صفحة A4 واحدة ===== */
+.doc.pl1 { padding: 14px 18px; }
+.doc.pl1 .dh { padding-bottom: 6px; margin-bottom: 6px; } .doc.pl1 .dh img { width: 52px; height: 52px; }
+.doc.pl1 .pl-band { display: flex; justify-content: space-between; align-items: center; background: linear-gradient(90deg, #10355f, #1a6f95); color: #fff; border-radius: 6px; padding: 6px 12px; margin-bottom: 6px; }
+.doc.pl1 .pl-band b { font-size: 16px; display: block; } .doc.pl1 .pl-band span { font-size: 11px; opacity: .85; }
+.doc.pl1 .pl-band .pl-dt { text-align: end; font-size: 10.5px; } .doc.pl1 .pl-band .pl-dt b { font-size: 15px; direction: ltr; }
+.doc.pl1 table.pl-t { font-size: 10.5px; } .doc.pl1 .pl-t th { background: #10355f; color: #fff; text-align: center; padding: 3px 4px; line-height: 1.15; font-size: 10.5px; }
+.doc.pl1 .pl-t td { padding: 2px 5px; line-height: 1.2; border-color: #d5e0e0; }
+.doc.pl1 .pl-en { display: block; font-size: 8.5px; font-weight: 400; opacity: .8; line-height: 1.1; }
+.doc.pl1 td .pl-en { display: inline; margin-inline-start: 3px; color: #56707f; }
+.doc.pl1 .pl-g { text-align: center; font-weight: 800; color: #10355f; font-size: 10px; padding: 0 2px; }
+.doc.pl1 .pl-g div { writing-mode: vertical-rl; transform: rotate(180deg); margin: auto; line-height: 1.15; }
+.doc.pl1 .pl-g small { font-weight: 600; color: #56707f; font-size: 8.5px; }
+.doc.pl1 .pl-c { text-align: center; white-space: nowrap; } .doc.pl1 .pl-cd { direction: ltr; text-align: center; font-family: Consolas, monospace; font-size: 9.5px; color: #1a6f95; white-space: nowrap; }
+.doc.pl1 .pl-nm { font-weight: 700; } .doc.pl1 .pl-p { text-align: center; font-weight: 800; white-space: nowrap; direction: ltr; font-size: 11.5px; color: #10355f; }
+.doc.pl1 .pl-bot { display: grid; grid-template-columns: 1fr 190px; gap: 10px; margin-top: 8px; }
+.doc.pl1 .pl-notes, .doc.pl1 .pl-ceo { border: 1px solid #cfdcdc; border-radius: 6px; padding: 5px 8px; font-size: 10.5px; }
+.doc.pl1 .pl-nh { font-weight: 800; color: #10355f; border-bottom: 2px solid #3aa56b; margin-bottom: 4px; padding-bottom: 2px; font-size: 11px; }
+.doc.pl1 .pl-nh .pl-en { display: inline; margin-inline-start: 6px; color: #56707f; }
+.doc.pl1 .pl-notes ol { margin: 0; padding-inline-start: 16px; } .doc.pl1 .pl-notes li { font-weight: 700; margin-bottom: 2px; line-height: 1.3; }
+.doc.pl1 .pl-notes li .pl-en { display: block; font-weight: 400; font-size: 8.5px; color: #56707f; direction: ltr; text-align: start; }
+.doc.pl1 .pl-ceo { text-align: center; display: flex; flex-direction: column; }
+.doc.pl1 .pl-cn { font-weight: 800; color: #1C5596; font-size: 12px; } .doc.pl1 .pl-ceo .sg-img { max-height: 46px; margin: 2px auto; }
+.doc.pl1 .pl-sl { margin-top: 30px; border-top: 1px dashed #888; padding-top: 2px; font-size: 9.5px; color: #56707f; }
+.doc.pl1 .pl-st { margin: 8px auto 0; width: 66px; height: 66px; border: 1.5px dashed #9fb3b3; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-direction: column; font-size: 9.5px; color: #7a8f8f; }
+.doc.pl1 .pl-pub { font-size: 9.5px; color: #56707f; margin-top: 4px; }
+.doc.pl1 .foot-gap { flex: 0 0 8px; }
+@media print { .doc.pl1 { min-height: 0; } }

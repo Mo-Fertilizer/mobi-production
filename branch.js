@@ -1,5 +1,5 @@
 /* =====================================================================
-   🏬 طلبات التحويل من الفروع إلى الإدارة (نموذج طلب شراء فرع / ORDER FORM)
+   🏬 طلبات التحويل من الفروع إلى الإدارة (تحويل بضاعة من المصنع للفرع — بدون سداد)
    - كل مستخدم فرع يرى طلبات الفروع المسئول عنها فقط (صلاحيات br:<كود الفرع>)
    - الإدارة (b.all) ترى كل الفروع، و(b.manage) تعتمد وترفض وتشحن
    - الحماية الفعلية على السحابة بملف sql/04_branches_commission.sql
@@ -36,10 +36,13 @@ const brTot = (r, k = "qty") => (r.lines || []).reduce((a, l) => a + num(l[k]), 
 
 /* ---------- تنبيهات الشارات ---------- */
 function branchBadges() {
-  if (!me || !can("v.branch")) return;
+  if (!me) return;
+  const pl = typeof plUnseen === "function" && plUnseen() ? 1 : 0;
+  const bp = $$('nav.tabs button[data-v="plist"] .badge')[0]; if (bp) { bp.textContent = pl ? "●" : ""; bp.classList.toggle("ring", pl > 0); }
+  if (!can("v.branch")) return;
   const R = visibleBR();
   const mine = isBrMgr() ? R.filter(r => r.status === "sent") : R.filter(r => r.status === "shipped" || (r.status === "draft" && r.returned));
-  const pl = typeof plUnseen === "function" && plUnseen() ? 1 : 0, n = mine.length + pl;
+  const n = mine.length;
   const b = $$('nav.tabs button[data-v="branch"] .badge')[0]; if (b) { b.textContent = n || ""; b.classList.toggle("ring", n > 0); }
   if (pl && !branchBadges.plTold) { branchBadges.plTold = true; setTimeout(() => toast(`💲 ${L("صدرت قائمة أسعار جديدة — افتح «قائمة الأسعار»", "A new price list was published")}`, 6000), 1200); }
   const keys = mine.map(r => r.id + ":" + r.status), seen = branchBadges.seen;
@@ -85,7 +88,7 @@ function brNewState(id) {
   const r0 = id ? Store.get("breq", id) : null;
   if (r0) return { ...r0, lines: (r0.lines || []).map(l => ({ ...l })) };
   const brs = myBranches(), b = brs.length === 1 ? brs[0] : null;
-  return { id: null, branch: b ? String(b.code) : "", date: today(), pay: "cash", deliv: "branch", address: b ? b.address || "" : "", phone: b ? b.phone || "" : "", deliv_addr: b ? b.delivery || "" : "", notes: "", status: "draft", lines: [] };
+  return { id: null, branch: b ? String(b.code) : "", date: today(), deliv: "branch", address: b ? b.address || "" : "", phone: b ? b.phone || "" : "", deliv_addr: b ? b.delivery || "" : "", notes: "", status: "draft", lines: [] };
 }
 VIEW_FN["branch/new"] = (m) => {
   VIEW_LIVE = false;
@@ -95,11 +98,10 @@ VIEW_FN["branch/new"] = (m) => {
   if (!BRQ) BRQ = brNewState();
   const r = BRQ;
   const prods = productsSorted().filter(p => p.active !== false).map(p => ({ code: p.code, name: p.name, add_code: p.add_code || "", sub: [p.pack, p.grp].filter(Boolean).join(" • ") }));
-  m.innerHTML = `<div class="card"><h2>📝 ${r.id ? `${L("تعديل طلب", "Edit request")} <code>${esc(r.no)}</code>` : L("طلب تحويل / شراء فرع جديد", "New branch transfer / order request")}</h2>
+  m.innerHTML = `<div class="card"><h2>📝 ${r.id ? `${L("تعديل طلب", "Edit request")} <code>${esc(r.no)}</code>` : L("طلب تحويل فرع جديد", "New branch transfer request")}</h2>
     <div class="form f4">
       <div><label>${L("الفرع (كود العميل)", "Branch (customer code)")}</label><select id="bqB" ${r.id ? "disabled" : ""}>${brs.length > 1 ? `<option value="">— ${L("اختر", "Choose")} —</option>` : ""}${brs.map(b => `<option value="${esc(b.code)}" ${String(r.branch) === String(b.code) ? "selected" : ""}>${esc(b.code)} • ${esc(b.name)}</option>`).join("")}</select></div>
       <div><label>${L("التاريخ", "Date")}</label><input type="date" id="bqD" value="${esc(r.date)}"></div>
-      <div><label>${L("طريقة السداد", "Payment")}</label><select id="bqP">${PAY().map(x => `<option value="${x[0]}" ${r.pay === x[0] ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select></div>
       <div><label>${L("التسليم", "Delivery")}</label><select id="bqV">${DELIV().map(x => `<option value="${x[0]}" ${r.deliv === x[0] ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select></div>
       <div><label>${L("عنوان المراسلة", "Account address")}</label><input id="bqA" value="${esc(r.address || "")}"></div>
       <div><label>${L("رقم الجوال", "Telephone")}</label><input id="bqT" class="ltr" value="${esc(r.phone || "")}"></div>
@@ -108,28 +110,26 @@ VIEW_FN["branch/new"] = (m) => {
     </div></div>
     <div class="card"><h2>📦 ${L("الأصناف المطلوبة", "Requested items")} <span class="tag" id="bqCnt"></span></h2>
       <input id="bqAdd" class="ipk-in fld" style="width:100%" placeholder="➕ ${L("اكتب كود المنتج أو الكود الإضافي أو جزء من الاسم ثم Enter…", "Type product code, extra code or name, then Enter…")}">
-      <div class="tw mt"><table class="lines"><thead><tr><th>#</th><th>${L("كود الصنف", "Item code")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("عبوات/وحدة", "Packs/unit")}</th><th>${L("الكمية", "Qty")}</th><th>${L("سعر الوحدة", "Unit price")}</th><th>${L("التغليف / ملاحظات", "Packing / notes")}</th><th class="n">${L("ما يعادل كجم", "≈ kg")}</th><th></th></tr></thead><tbody id="bqL"></tbody></table></div>
+      <div class="tw mt"><table class="lines"><thead><tr><th>#</th><th>${L("كود الصنف", "Item code")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("عبوات/وحدة", "Packs/unit")}</th><th>${L("الكمية", "Qty")}</th><th>${L("التغليف / ملاحظات", "Packing / notes")}</th><th class="n">${L("ما يعادل كجم", "≈ kg")}</th><th></th></tr></thead><tbody id="bqL"></tbody></table></div>
       <div class="row mt"><span class="sp"></span>
         <button class="btn ghost" onclick="BRQ=null;go('branch','list')">${L("إلغاء", "Cancel")}</button>
         ${can("x.export") ? `<button class="btn ghost" id="bqPr">🖨️ ${L("طباعة قبل الحفظ", "Print before saving")}</button>` : ""}
         <button class="btn" id="bqSv">💾 ${L("حفظ كمسودة", "Save draft")}</button>
         <button class="btn green" id="bqSend">📨 ${L("حفظ وإرسال للإدارة", "Save & send to management")}</button></div></div>`;
-  const syncHead = () => { Object.assign(r, { branch: $("bqB").value, date: $("bqD").value || today(), pay: $("bqP").value, deliv: $("bqV").value, address: $("bqA").value.trim(), phone: $("bqT").value.trim(), deliv_addr: $("bqDA").value.trim(), notes: $("bqN").value.trim() }); };
+  const syncHead = () => { Object.assign(r, { branch: $("bqB").value, date: $("bqD").value || today(), deliv: $("bqV").value, address: $("bqA").value.trim(), phone: $("bqT").value.trim(), deliv_addr: $("bqDA").value.trim(), notes: $("bqN").value.trim() }); };
   $("bqB").onchange = () => { const b = Store.get("branches", $("bqB").value); if (b) { $("bqA").value = b.address || ""; $("bqT").value = b.phone || ""; $("bqDA").value = b.delivery || ""; } syncHead(); };
-  ["bqD", "bqP", "bqV", "bqA", "bqT", "bqDA", "bqN"].forEach(id => $(id).onchange = syncHead);
+  ["bqD", "bqV", "bqA", "bqT", "bqDA", "bqN"].forEach(id => $(id).onchange = syncHead);
   const drawL = () => {
     $("bqCnt").textContent = r.lines.length || "";
     $("bqL").innerHTML = r.lines.map((l, i) => `<tr><td>${i + 1}</td><td><code>${esc(l.item)}</code>${l.add_code ? ` <span class="tag">${esc(l.add_code)}</span>` : ""}</td><td dir="ltr" style="text-align:start">${esc(l.name)}${l.pack ? ` <small class="note">${esc(l.pack)}</small>` : ""}</td>
       <td><select data-u="${i}">${BR_UNITS().map(u => `<option value="${u[0]}" ${l.unit === u[0] ? "selected" : ""}>${esc(u[1])}</option>`).join("")}</select></td>
       <td>${["carton", "bag"].includes(l.unit) ? `<input class="q" style="width:70px" inputmode="decimal" data-pu="${i}" value="${esc(l.per_unit || 1)}">` : "—"}</td>
       <td><input class="q" style="width:90px" inputmode="decimal" data-q="${i}" value="${esc(l.qty || "")}"></td>
-      <td><input class="q" style="width:90px" inputmode="decimal" data-pr="${i}" value="${esc(l.price || "")}"></td>
       <td><input data-n="${i}" value="${esc(l.note || "")}" placeholder="${esc(l.pack || "")}"></td>
-      <td class="n" data-kg="${i}">${fmt(brKg(l))}</td><td><button class="btn xs red" data-x="${i}">✕</button></td></tr>`).join("") || `<tr><td colspan="10" class="note">${L("ابحث عن الصنف بالأعلى وأضفه", "Search above to add items")}</td></tr>`;
+      <td class="n" data-kg="${i}">${fmt(brKg(l))}</td><td><button class="btn xs red" data-x="${i}">✕</button></td></tr>`).join("") || `<tr><td colspan="9" class="note">${L("ابحث عن الصنف بالأعلى وأضفه", "Search above to add items")}</td></tr>`;
     const kg = i => { const c = $("bqL").querySelector(`[data-kg="${i}"]`); if (c) c.textContent = fmt(brKg(r.lines[i])); };
     $$("[data-q]", m).forEach(x => x.oninput = () => { r.lines[+x.dataset.q].qty = num(x.value); kg(+x.dataset.q); });
     $$("[data-pu]", m).forEach(x => x.oninput = () => { r.lines[+x.dataset.pu].per_unit = num(x.value) || 1; kg(+x.dataset.pu); });
-    $$("[data-pr]", m).forEach(x => x.oninput = () => r.lines[+x.dataset.pr].price = num(x.value));
     $$("[data-n]", m).forEach(x => x.oninput = () => r.lines[+x.dataset.n].note = x.value);
     $$("[data-u]", m).forEach(x => x.onchange = () => { r.lines[+x.dataset.u].unit = x.value; drawL(); });
     $$("[data-x]", m).forEach(x => x.onclick = () => { r.lines.splice(+x.dataset.x, 1); drawL(); });
@@ -138,7 +138,7 @@ VIEW_FN["branch/new"] = (m) => {
   itemPicker($("bqAdd"), prods, it => {
     if (r.lines.some(l => l.item === it.code)) { toast(L("الصنف موجود بالفعل", "Already added")); return; }
     const p = Store.get("products", it.code) || {};
-    r.lines.push({ item: it.code, add_code: p.add_code || "", name: p.name || it.name, pack: p.pack || "", unit: p.pack_kg ? "pack" : (p.unit === "LITER" ? "l" : "kg"), per_unit: 1, qty: 0, price: 0, note: p.pack || "" });
+    r.lines.push({ item: it.code, add_code: p.add_code || "", name: p.name || it.name, pack: p.pack || "", unit: p.pack_kg ? "pack" : (p.unit === "LITER" ? "l" : "kg"), per_unit: 1, qty: 0, note: p.pack || "" });
     drawL(); const q = m.querySelector(`[data-q="${r.lines.length - 1}"]`); if (q) { q.focus(); q.select(); }
   });
   $("bqL").closest(".card").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("[data-q],[data-pr],[data-n],[data-pu]")) { e.preventDefault(); $("bqAdd").focus(); } });
@@ -166,21 +166,21 @@ function brDocHtml(r) {
   const s = S(), b = Store.get("branches", r.branch) || {};
   const box = (on, t) => `<span style="display:inline-flex;align-items:center;gap:5px;margin-inline-end:16px"><span style="display:inline-block;width:13px;height:13px;border:1.5px solid #10355f;text-align:center;line-height:12px;font-size:11px;font-weight:800">${on ? "✓" : ""}</span>${esc(t)}</span>`;
   const showShip = ["shipped", "received"].includes(r.status), showAp = r.status !== "draft" && r.status !== "sent" && (r.lines || []).some(l => l.approved != null);
-  const anyPrice = (r.lines || []).some(l => num(l.price) > 0);
+  const anyPrice = false; // التحويل للفروع بدون سعر أو سداد
   const rows = (r.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td style="direction:ltr">${esc(l.item)}${l.add_code ? `<br><small style="color:#1a6f95">${esc(l.add_code)}</small>` : ""}</td><td style="direction:ltr;text-align:start">${esc(l.name)}</td><td>${esc(brUnitName(l.unit))}${["carton", "bag"].includes(l.unit) && num(l.per_unit) > 1 ? ` (${fmt(l.per_unit)})` : ""}</td><td style="direction:ltr;text-align:end;font-weight:800">${fmt(l.qty, 2)}</td>${showAp ? `<td style="direction:ltr;text-align:end">${fmt(l.approved ?? l.qty, 2)}</td>` : ""}${showShip ? `<td style="direction:ltr;text-align:end">${fmt(l.shipped || 0, 2)}</td>` : ""}${anyPrice ? `<td style="direction:ltr;text-align:end">${num(l.price) ? fmt(l.price, 2) : ""}</td>` : ""}<td>${esc(l.note || l.pack || "")}</td></tr>`).join("");
   const empty = Math.max(0, 10 - (r.lines || []).length);
   const cols = 6 + (showAp ? 1 : 0) + (showShip ? 1 : 0) + (anyPrice ? 1 : 0);
-  return docHtml(L("طلب شراء / تحويل فرع", "Branch order form"), `
+  return docHtml(L("طلب تحويل فرع", "Branch transfer request"), `
     <div class="kv">
-      <div><b>${L("طلب شراء فرع / كود العميل", "Branch / customer code")}</b><b style="font-size:15px;color:#1a6f95">${esc(r.branch)}</b></div><div><b>${L("اسم العميل", "Company name")}</b>${esc(r.branch_name || b.name || "")}</div><div><b>${L("التاريخ", "Date")}</b>${esc(r.date)}</div>
+      <div><b>${L("كود الفرع", "Branch code")}</b><b style="font-size:15px;color:#1a6f95">${esc(r.branch)}</b></div><div><b>${L("اسم الفرع", "Branch name")}</b>${esc(r.branch_name || b.name || "")}</div><div><b>${L("التاريخ", "Date")}</b>${esc(r.date)}</div>
       <div><b>${L("عنوان المراسلة", "Account address")}</b>${esc(r.address || b.address || "")}</div><div><b>${L("رقم الجوال", "Telephone")}</b><span dir="ltr">${esc(r.phone || b.phone || "")}</span></div><div><b>${L("عنوان التسليم", "Delivery address")}</b>${esc(r.deliv_addr || b.delivery || "")}</div>
       <div><b>${L("الحالة", "Status")}</b>${esc(brStName(r.status))}</div>${r.ship_no ? `<div><b>${L("رقم مستند الشحن", "Shipping doc")}</b>${esc(r.ship_no)}</div>` : ""}${r.ship_date ? `<div><b>${L("تاريخ الشحن", "Ship date")}</b>${esc(r.ship_date)}</div>` : ""}
     </div>
-    <h3>${L("وبهذا نعمدكم بتوريد الكميات التالية", "Please supply the following quantities")}</h3>
+    <h3>${L("نرجو تحويل الكميات التالية من المصنع إلى الفرع", "Please transfer the following quantities from the factory to the branch")}</h3>
     <table><thead><tr><th>${L("م", "#")}</th><th>${L("كود الصنف", "Item code")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("الكمية", "Qty")}</th>${showAp ? `<th>${L("المعتمد", "Approved")}</th>` : ""}${showShip ? `<th>${L("المشحون", "Shipped")}</th>` : ""}${anyPrice ? `<th>${L("سعر الوحدة", "Unit price")}</th>` : ""}<th>${L("التغليف / ملاحظات", "Packing / notes")}</th></tr></thead>
     <tbody>${rows}${Array.from({ length: empty }, (_, i) => `<tr><td>${(r.lines || []).length + i + 1}</td>${"<td>&nbsp;</td>".repeat(cols - 1)}</tr>`).join("")}</tbody></table>
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;font-size:12px;border:1px solid #cfdcdc;padding:8px 10px;border-radius:6px">
-      <div><b style="color:#56707f">${L("طريقة السداد", "Payment")}:</b> ${box(r.pay === "cash", L("نقداً", "Cash"))}${box(r.pay === "credit", L("آجل", "Credit"))}</div>
+      <div><b style="color:#56707f">${L("نوع الطلب", "Type")}:</b> ${box(true, L("تحويل مخزني للفرع (بدون سداد)", "Stock transfer to branch (no payment)"))}</div>
       <div>${box(r.deliv === "branch", L("التسليم في المصنع / الفرع", "At factory / branch"))}${box(r.deliv === "site", L("التسليم في موقع العميل", "At customer site"))}</div>
     </div>
     ${r.notes ? `<h3>${L("ملاحظات", "Notes")}</h3><div style="font-size:12px">${esc(r.notes)}</div>` : ""}
@@ -199,14 +199,14 @@ function showBR(id) {
   if (r.status === "shipped" && (own || mgr)) acts.push(`<button class="btn green sm" data-a="recv">📦 ${L("تأكيد الاستلام", "Confirm receipt")}</button>`);
   if (["draft", "sent"].includes(r.status) && (own || mgr)) acts.push(`<button class="btn red sm" data-a="cancel">✖️ ${L("إلغاء الطلب", "Cancel")}</button>`);
   if (mgr && ["draft", "cancelled", "rejected"].includes(r.status) && isAdmin()) acts.push(`<button class="btn red sm" data-a="del">🗑️ ${L("حذف", "Delete")}</button>`);
-  const b = openDlg(`🏬 ${r.no} — ${esc(r.branch)} ${esc(r.branch_name || brName(r.branch))}`, `<div class="row">${brStTag(r.status)} <span class="note">${esc(r.date)} • ${esc(r.created_by_name || "")} • ${esc((PAY().find(x => x[0] === r.pay) || ["", ""])[1])} • ${esc((DELIV().find(x => x[0] === r.deliv) || ["", ""])[1])}</span><span class="sp"></span>${acts.join("")}
+  const b = openDlg(`🏬 ${r.no} — ${esc(r.branch)} ${esc(r.branch_name || brName(r.branch))}`, `<div class="row">${brStTag(r.status)} <span class="note">${esc(r.date)} • ${esc(r.created_by_name || "")} • ${esc((DELIV().find(x => x[0] === r.deliv) || ["", ""])[1])}</span><span class="sp"></span>${acts.join("")}
       ${can("x.export") ? `<button class="btn ghost sm" data-a="pdf">📕 PDF</button><button class="btn ghost sm" data-a="xlsx">📗 Excel</button><button class="btn ghost sm" data-a="print">🖨️</button>` : ""}${can("x.whatsapp") ? `<button class="btn wa sm" data-a="wa">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}</div>
     ${r.returned && r.status === "draft" ? `<div class="sum warn">↩️ ${L("أُرجع للتعديل", "Returned for edit")}: ${esc(r.returned.reason || "")} — ${esc(r.returned.by || "")}</div>` : ""}
     ${r.reject_reason ? `<div class="sum bad">⛔ ${esc(r.reject_reason)}</div>` : ""}
     ${r.notes ? `<div class="sum">📝 ${esc(r.notes)}</div>` : ""}
     <div id="brL" class="mt"></div>
     <details class="mt"><summary style="cursor:pointer;font-weight:800;color:var(--navy)">🕓 ${L("السجل", "History")}</summary>${(r.history || []).map(h => `<div class="sum">${brStTag(h.st)} ${esc(h.by || "")} • ${dt(h.at)} ${h.note ? "— " + esc(h.note) : ""}</div>`).join("")}</details>`, "wide");
-  const cols = [{ k: "item", t: L("كود الصنف", "Item"), f: x => `<code>${esc(x.item)}</code>` }, { k: "add_code", t: L("الكود الإضافي", "Extra code") }, { k: "name", t: L("اسم الصنف", "Description"), f: x => `<span dir="ltr">${esc(x.name)}</span>` }, { k: "unitN", t: L("الوحدة", "Unit") }, { k: "qty", t: L("المطلوب", "Requested"), n: 1, d: 2, sum: 1 }, { k: "approved", t: L("المعتمد", "Approved"), n: 1, d: 2, sum: 1 }, { k: "shipped", t: L("المشحون", "Shipped"), n: 1, d: 2, sum: 1 }, { k: "kg", t: L("ما يعادل كجم", "≈ kg"), n: 1, d: 0, sum: 1 }, { k: "price", t: L("سعر الوحدة", "Unit price"), n: 1, d: 2 }, { k: "note", t: L("التغليف / ملاحظات", "Packing / notes") }];
+  const cols = [{ k: "item", t: L("كود الصنف", "Item"), f: x => `<code>${esc(x.item)}</code>` }, { k: "add_code", t: L("الكود الإضافي", "Extra code") }, { k: "name", t: L("اسم الصنف", "Description"), f: x => `<span dir="ltr">${esc(x.name)}</span>` }, { k: "unitN", t: L("الوحدة", "Unit") }, { k: "qty", t: L("المطلوب", "Requested"), n: 1, d: 2, sum: 1 }, { k: "approved", t: L("المعتمد", "Approved"), n: 1, d: 2, sum: 1 }, { k: "shipped", t: L("المشحون", "Shipped"), n: 1, d: 2, sum: 1 }, { k: "kg", t: L("ما يعادل كجم", "≈ kg"), n: 1, d: 0, sum: 1 }, { k: "note", t: L("التغليف / ملاحظات", "Packing / notes") }];
   const rows = (r.lines || []).map(l => ({ ...l, unitN: brUnitName(l.unit), kg: brKg(l) }));
   mountTable($("brL"), cols, rows, { total: 1 });
   const upd = async (n, st, note, log) => {
@@ -325,12 +325,12 @@ VIEW_FN["branch/rep"] = (m) => {
 };
 
 /* ============================ الفروع ============================ */
-VIEW_FN["branch/setup"] = (m) => {
+VIEW_FN["plist/branches"] = (m) => {
   if (!isBrMgr()) { m.innerHTML = `<div class="card empty">${L("غير مسموح", "Not allowed")}</div>`; return; }
   const B = branchesSorted();
   const users = code => DB.users.filter(u => (u.perms || []).includes("br:" + code)).map(u => u.full_name || u.email).join("، ");
   m.innerHTML = `<div class="card"><h2>🏬 ${L("الفروع", "Branches")} <span class="act">${BR_DEFAULT.some(x => !Store.get("branches", x[0])) ? `<button class="btn sm" id="bsDef">📋 ${L("تحميل قائمة الفروع الرسمية (17 فرع)", "Load official branch list (17)")}</button>` : ""}<button class="btn sm green" id="bsNew">➕ ${L("فرع جديد", "New branch")}</button>${exportBar("bss")}</span></h2>
-    <p class="note">${L("كود الفرع هو «كود العميل» في نموذج طلب الشراء. لربط مستخدم بفرعه: الإدارة ← المستخدمون ← تعديل ← «الفروع المسئول عنها» (واضغط «قالب مستخدم فرع» لتحديد صلاحياته تلقائياً).", "The branch code is the customer code on the order form. Link users under Admin → Users → Branches in charge.")}</p><div id="bsL"></div></div>`;
+    <p class="note">${L("كود الفرع يظهر في نموذج طلب التحويل. لربط مستخدم بفرعه: الإدارة ← المستخدمون ← تعديل ← «الفروع المسئول عنها» (واضغط «قالب مستخدم فرع» لتحديد صلاحياته تلقائياً).", "The branch code appears on the transfer form. Link users under Admin → Users → Branches in charge.")}</p><div id="bsL"></div></div>`;
   const cols = [{ k: "code", t: L("كود الفرع / العميل", "Code"), f: r => `<code>${esc(r.code)}</code>` }, { k: "name", t: L("اسم الفرع", "Name") }, { k: "region", t: L("المنطقة", "Region") }, { k: "phone", t: L("الجوال", "Phone") }, { k: "address", t: L("عنوان المراسلة", "Address") }, { k: "delivery", t: L("عنوان التسليم", "Delivery address") }, { k: "users", t: L("المستخدمون", "Users") }, { k: "st", t: L("الحالة", "Status"), f: r => r.active === false ? `<span class="tag red">${L("موقوف", "Inactive")}</span>` : "✓" }];
   const rows = B.map(b => ({ ...b, users: users(b.code), st: b.active === false ? L("موقوف", "Inactive") : L("نشط", "Active") }));
   mountTable($("bsL"), cols, rows, { click: r => editBranch(r.code), empty: L("لا توجد فروع — أضف أول فرع", "No branches yet") });
