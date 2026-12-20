@@ -63,7 +63,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices", "signatures", "branches", "breq", "comm"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices", "signatures", "branches", "breq", "comm", "plist"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -236,9 +236,9 @@ const PERM_TREE = () => [
   [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.cost", L("التكاليف وأسعار الخامات", "Costs & prices")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
   [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
   [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")], ["s.min", L("تحديد الحد الأدنى للطلب", "Set reorder levels")], ["s.purchase", L("إنشاء ومتابعة طلبات الشراء", "Create purchase requests")], ["s.price", L("تحديث أسعار الخامات", "Update prices")]]],
-  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
-  ...(() => { const br = Store.list("branches").sort((a, b) => String(a.code).localeCompare(String(b.code))); return br.length ? [[L("الفروع المسئول عنها", "Branches in charge"), br.map(b => ["br:" + b.code, `${b.code} • ${b.name}`])]] : []; })(),
-  [L("العمولة والمبيعات", "Commission & sales"), [["v.comm", L("شاشة العمولة والمبيعات", "Commission screen")], ["c.edit", L("إنشاء وتعديل العمولة", "Create / edit commission")], ["c.approve", L("اعتماد العمولة", "Approve commission")]]],
+  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
+  ...(() => { const br = branchesSorted(); return br.length ? [[L("الفروع المسئول عنها", "Branches in charge"), br.map(b => ["br:" + b.code, `${b.code} • ${b.name}`])]] : []; })(),
+  [L("العمولة والمبيعات", "Commission & sales"), [["v.comm", L("شاشة العمولة والمبيعات", "Commission screen")], ["c.edit", L("إعداد العمولة (المحاسب)", "Prepare commission (accountant)")], ["c.review", L("مراجعة العمولة", "Review commission")], ["c.approve", L("اعتماد المدير العام للعمولة", "GM approval of commission")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
 ];
 const isAdmin = () => me && me.role === "admin";
@@ -384,11 +384,11 @@ let VIEW_LIVE = true;
 const VIEWS = () => [
   { id: "home", ic: "🌿", t: L("لوحة المتابعة", "Dashboard"), p: "v.home" },
   { id: "prod", ic: "🏭", t: L("الإنتاج", "Production"), p: "v.prod", subs: [["orders", L("أوامر الإنتاج ومراحل التنفيذ", "Orders & stages")], ["new", L("➕ أمر إنتاج جديد", "➕ New order")], ["plan", L("حاسبة الاحتياج", "Requirement calculator")], ["runs", L("التشغيلات النمطية (المتكامل)", "Standard runs (ERP)")], ["rep", L("تقارير الإنتاج", "Production reports")]] },
-  { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["cost", L("تكلفة المنتجات", "Product costs")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
+  { id: "fg", ic: "📦", t: L("المنتج التام • مخزن 11", "Finished goods • 11"), p: "v.fg", subs: [["catalog", L("المنتجات", "Products")], ["formulas", L("الفورمات", "Formulas")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["cost", L("تكلفة المنتجات", "Product costs")], ["profit", L("الربحية", "Profitability")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["purchase", L("طلبات الشراء", "Purchase requests")], ["prices", L("أسعار الخامات", "Prices")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
   { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
-  { id: "branch", ic: "🏬", t: L("طلبات الفروع", "Branch requests"), p: "v.branch", subs: [["list", L("الطلبات", "Requests")], ["new", L("➕ طلب تحويل جديد", "➕ New request"), () => can("b.request") || can("b.manage")], ["rep", L("التقارير", "Reports")], ["setup", L("الفروع", "Branches"), () => can("b.manage")]] },
+  { id: "branch", ic: "🏬", t: L("طلبات الفروع", "Branch requests"), p: "v.branch", subs: [["list", L("الطلبات", "Requests")], ["new", L("➕ طلب تحويل جديد", "➕ New request"), () => can("b.request") || can("b.manage")], ["plist", L("💲 قائمة الأسعار", "💲 Price list")], ["rep", L("التقارير", "Reports")], ["setup", L("الفروع", "Branches"), () => can("b.manage")]] },
   { id: "comm", ic: "💰", t: L("العمولة والمبيعات", "Commission & sales"), p: "v.comm", subs: [["calc", L("احتساب العمولة", "Calculate")], ["list", L("سجل العمولات", "Commission records")], ["sales", L("تقرير المبيعات والتحصيلات", "Sales & collections")], ["setup", L("النسب والمستفيدون", "Rates & beneficiaries"), () => can("c.edit")]] },
   { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
   { id: "reports", ic: "📊", t: L("مركز التقارير", "Reports"), p: "v.reports" },
@@ -442,7 +442,7 @@ function route(keepScroll) {
   if (V.id === "admin" && !isAdmin()) s = "log";
   $("tabs").innerHTML = views.map(x => `<button data-v="${x.id}" class="${x.id === V.id ? "on" : ""}"><span class="tab-ic">${x.ic}</span> ${esc(x.t)}<span class="badge"></span></button>`).join("");
   $$("#tabs button").forEach(b => b.onclick = () => go(b.dataset.v));
-  const subs = (V.subs || []).filter(x => !x[2] || x[2]()).filter(x => (V.id !== "admin" || isAdmin() || x[0] === "log") && (!["cost", "prices"].includes(x[0]) || isAdmin() || can("v.cost")));
+  const subs = (V.subs || []).filter(x => !x[2] || x[2]()).filter(x => (V.id !== "admin" || isAdmin() || x[0] === "log") && (!["cost", "prices", "profit"].includes(x[0]) || isAdmin() || can("v.cost")));
   $("subtabs").innerHTML = subs.map(x => `<button data-s="${x[0]}" class="${x[0] === s ? "on" : ""}">${esc(x[1])}${x[0] === "approvals" ? '<span class="badge" id="apBadge"></span>' : ""}</button>`).join("");
   $$("#subtabs button").forEach(b => b.onclick = () => go(V.id, b.dataset.s));
   paintBadges();
@@ -619,6 +619,21 @@ function pickFile(accept) { return new Promise(ok => { const inp = document.crea
 /* =====================================================================
    حسابات مشتركة
    ===================================================================== */
+/* ---------- الفروع: القائمة الرسمية بالترتيب والأكواد ---------- */
+const BR_DEFAULT = [["1", "الرياض"], ["2", "القصيم"], ["3", "الزلفى"], ["4", "حفر الباطن"], ["5", "وادي الدواسر"], ["6", "الخرج"], ["7", "حائل"], ["8", "جدة"], ["9", "الدمام"], ["10", "خميس مشيط"], ["11", "المدينة المنورة"], ["12", "سكاكا"], ["13", "جازان"], ["14", "الاحساء"], ["15", "تبوك"], ["16", "طبرجل"], ["17", "المعرض الدائم"]];
+const brCmp = (a, b) => { const x = String(a ?? ""), y = String(b ?? ""), nx = +x, ny = +y; return (isFinite(nx) && isFinite(ny) && x !== "" && y !== "") ? nx - ny : x.localeCompare(y); };
+const branchesSorted = () => Store.list("branches").sort((a, b) => brCmp(a.code, b.code));
+const arNorm = s => String(s ?? "").replace(/[إأآا]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[\s\u0640]+/g, "").replace(/^ال/, "");
+const BR_ALIAS = { "الوادي": "5", "وادي": "5", "خميس": "10", "المدينه": "11", "المدينة": "11", "حفر": "4", "الحسا": "14", "المعرض": "17" };
+// كود الفرع من اسمه (من جدول الفروع أو القائمة الرسمية أو الاختصارات)
+function brCodeOf(name) {
+  const n = arNorm(name); if (!n) return "";
+  const all = [...Store.list("branches").map(b => [String(b.code), b.name]), ...BR_DEFAULT];
+  const ex = all.find(x => arNorm(x[1]) === n); if (ex) return ex[0];
+  const inc = all.find(x => n.includes(arNorm(x[1])) || arNorm(x[1]).includes(n)); if (inc) return inc[0];
+  const al = Object.keys(BR_ALIAS).find(k => n.includes(arNorm(k))); return al ? BR_ALIAS[al] : "";
+}
+const brNameOf = code => (Store.get("branches", code) || {}).name || (BR_DEFAULT.find(x => x[0] === String(code)) || [])[1] || "";
 const prodName = code => (Store.get("products", code) || {}).name || code;
 const matOf = code => Store.get("materials", code) || (Store.get("products", code) ? { code, name: prodName(code), unit: "K.G", typ: "raw", store: 12, issue: true } : null);
 const formulasOf = code => Store.list("formulas").filter(f => f.product === code).sort((a, b) => a.fno - b.fno);

@@ -9,6 +9,10 @@
    ===================================================================== */
 const fmtM = (n, d = 0) => d === 2 && n !== "" && n != null && isFinite(n) ? Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : fmt(n, d);
 const r2 = v => Math.round(num(v) * 100) / 100;
+// مراحل الكشف: إعداد المحاسب ← المراجعة ← اعتماد المدير العام
+const CST = () => ({ draft: ["📝", L("إعداد المحاسب", "Prepared")], reviewed: ["✔️", L("تمت المراجعة", "Reviewed")], approved: ["✅", L("معتمد من المدير العام", "Approved by GM")] });
+const cstTag = (st, saved = true) => !saved ? `<span class="tag gray">${L("جديدة — غير محفوظة", "New — not saved")}</span>` : `<span class="tag ${st === "approved" ? "green" : st === "reviewed" ? "blue" : "amber"}">${(CST()[st || "draft"] || CST().draft).join(" ")}</span>`;
+const canReview = () => isAdmin() || can("c.review"), canGM = () => isAdmin() || can("c.approve");
 const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const monthLabel = ym => { const [y, mo] = String(ym || "").split("-"); const i = +mo - 1; return i >= 0 && i < 12 ? `${L(MONTHS_AR[i], MONTHS_EN[i])} ${y}` : ym; };
@@ -20,12 +24,12 @@ const GKIND = () => [["total", L("نسبة من إجمالي التحصيلات 
 const COMM_DEFAULT = () => ({
   id: "cfg", title: "عمولة الأسمدة", vat: 15, limit: 100000, baseline: 1347322.24, baseline_label: "متوسط تحصيلات 2025", base: "coll", bank_acct: "1202101", bank_name: "بنك الراجحي",
   groups: [
-    { id: "g1", name: "الوادي", rate: 1, ben: [{ name: "عبد الرحمن", pct: 77, acct: "120410106002" }, { name: "احمد علام", pct: 22, acct: "120410105007" }, { name: "جسوم", pct: 1, acct: "120410105003" }] },
-    { id: "g2", name: "طبرجل", rate: 1, ben: [{ name: "فيصل بله", pct: 80, acct: "" }, { name: "عبد الهادي", pct: 10, acct: "120410115006" }, { name: "جمال مياه", pct: 10, acct: "120410115008" }] },
-    { id: "g3", name: "حائل", rate: 1, ben: [{ name: "اسامه السبكي", pct: 90, acct: "1204455527" }, { name: "بلال", pct: 10, acct: "120410101235" }] },
-    { id: "g4", name: "خميس", rate: 1, ben: [{ name: "زين", pct: 95, acct: "1204455933" }, { name: "طلعت", pct: 5, acct: "120410101144" }] },
-    { id: "g5", name: "القصيم", rate: 1, ben: [{ name: "النور", pct: 95, acct: "" }, { name: "ابراهيم", pct: 5, acct: "1204455797" }] },
-    { id: "g6", name: "الرياض", rate: 1, ben: [{ name: "المهدي", pct: 5, acct: "120410101211" }] }
+    { id: "g6", code: "1", name: "الرياض", rate: 1, ben: [{ name: "المهدي", pct: 5, acct: "120410101211" }] },
+    { id: "g5", code: "2", name: "القصيم", rate: 1, ben: [{ name: "النور", pct: 95, acct: "" }, { name: "ابراهيم", pct: 5, acct: "1204455797" }] },
+    { id: "g1", code: "5", name: "وادي الدواسر", rate: 1, ben: [{ name: "عبد الرحمن", pct: 77, acct: "120410106002" }, { name: "احمد علام", pct: 22, acct: "120410105007" }, { name: "جسوم", pct: 1, acct: "120410105003" }] },
+    { id: "g3", code: "7", name: "حائل", rate: 1, ben: [{ name: "اسامه السبكي", pct: 90, acct: "1204455527" }, { name: "بلال", pct: 10, acct: "120410101235" }] },
+    { id: "g4", code: "10", name: "خميس مشيط", rate: 1, ben: [{ name: "زين", pct: 95, acct: "1204455933" }, { name: "طلعت", pct: 5, acct: "120410101144" }] },
+    { id: "g2", code: "16", name: "طبرجل", rate: 1, ben: [{ name: "فيصل بله", pct: 80, acct: "" }, { name: "عبد الهادي", pct: 10, acct: "120410115006" }, { name: "جمال مياه", pct: 10, acct: "120410115008" }] }
   ],
   glob: [
     { name: "منصور", kind: "total", pct: 0.75, acct: "120410101080" },
@@ -34,16 +38,25 @@ const COMM_DEFAULT = () => ({
     { name: "اسامه رباح الشايب", kind: "growth", pct: 1, acct: "120410101336" }
   ]
 });
-const commCfg = () => Store.get("comm", "cfg") || COMM_DEFAULT();
+// كل فرع في العمولة له كود من قائمة الفروع الرسمية، والترتيب دائماً بالكود
+function commNorm(o) {
+  if (!o || !o.groups) return o;
+  o.groups.forEach(g => { if (!g.code) g.code = brCodeOf(g.name); const n = brNameOf(g.code); if (n) g.name = n; });
+  o.groups.sort((a, b) => brCmp(a.code || "999", b.code || "999"));
+  return o;
+}
+const commCfg = () => commNorm(JSON.parse(JSON.stringify(Store.get("comm", "cfg") || COMM_DEFAULT())));
+const commRec = id => { const r = Store.get("comm", id); return r ? commNorm(JSON.parse(JSON.stringify(r))) : null; };
 const commMonths = () => Store.list("comm").filter(x => x.id !== "cfg" && x.month).sort((a, b) => String(b.month).localeCompare(String(a.month)));
 function newMonthRec(ym, from) {
   const c = from || commCfg(), last = commMonths()[0];
   return { id: "M-" + ym, month: ym, status: "draft", title: c.title || "عمولة الأسمدة", vat: num(c.vat), limit: num(c.limit), baseline: num(c.baseline), baseline_label: c.baseline_label || "", base: c.base || "coll", bank_acct: c.bank_acct || "", bank_name: c.bank_name || "",
-    groups: (c.groups || []).map(g => ({ id: g.id || uid(), name: g.name, rate: num(g.rate), sales: 0, coll: 0, ben: (g.ben || []).map(b => { const prev = last && (last.groups || []).find(x => x.name === g.name)?.ben.find(y => y.name === b.name); return { name: b.name, pct: num(b.pct), acct: b.acct || "", debt: prev ? num(prev.debt) : 0, hold_mode: "auto" }; }) })),
+    groups: (c.groups || []).map(g => ({ id: g.id || uid(), code: g.code || "", name: g.name, rate: num(g.rate), sales: 0, coll: 0, ben: (g.ben || []).map(b => { const prev = last && (commNorm(JSON.parse(JSON.stringify(last))).groups || []).find(x => String(x.code) === String(g.code))?.ben.find(y => y.name === b.name); return { name: b.name, pct: num(b.pct), acct: b.acct || "", debt: prev ? num(prev.debt) : 0, hold_mode: "auto" }; }) })),
     glob: (c.glob || []).map(x => ({ name: x.name, kind: x.kind || "total", pct: num(x.pct), acct: x.acct || "", hold_mode: "pay" })), notes: "" };
 }
 // الحساب الكامل (يرجع نسخة فيها كل القيم المحسوبة)
 function commCalc(M) {
+  M = commNorm({ ...M, groups: (M.groups || []).map(g => ({ ...g })) });
   const vf = 1 + num(M.vat) / 100, lim = num(M.limit);
   const isHeld = b => b.hold_mode === "hold" || (b.hold_mode !== "pay" && lim > 0 && num(b.debt) > lim);
   const groups = (M.groups || []).map(g => {
@@ -77,18 +90,19 @@ let CM = null; // سجل الشهر الجاري تعديله
 VIEW_FN["comm/calc"] = (m) => {
   VIEW_LIVE = false;
   const edit = can("c.edit");
-  if (!CM) { const ym = prevMonth(); CM = Store.get("comm", "M-" + ym) ? JSON.parse(JSON.stringify(Store.get("comm", "M-" + ym))) : newMonthRec(ym); }
-  const saved = Store.get("comm", CM.id), locked = CM.status === "approved" || !edit;
+  if (!CM) { const ym = prevMonth(); CM = commRec("M-" + ym) || newMonthRec(ym); }
+  commNorm(CM);
+  const saved = Store.get("comm", CM.id), locked = (CM.status && CM.status !== "draft") || !edit;
   const inp = (path, v, o = {}) => locked ? `<span class="${o.cls || ""}">${o.txt ?? fmtM(v, 2)}</span>` : `<input class="q ${o.cls || ""}" style="width:${o.w || 120}px" inputmode="decimal" data-v="${path}" value="${esc(v ?? "")}">`;
-  m.innerHTML = `<div class="card"><h2>💰 ${esc(CM.title || L("عمولة الأسمدة", "Fertilizer commission"))} — ${esc(monthLabel(CM.month))} ${CM.status === "approved" ? `<span class="tag green">✅ ${L("معتمدة", "Approved")} • ${esc(CM.approved_by || "")}</span>` : saved ? `<span class="tag amber">📝 ${L("مسودة محفوظة", "Saved draft")}</span>` : `<span class="tag gray">${L("جديدة — غير محفوظة", "New — not saved")}</span>`}
-      <span class="act">${can("x.export") ? `<button class="btn sm ghost" id="cmTpl">📥 ${L("ملف إدخال البيانات (Excel)", "Data entry file (Excel)")}</button>` : ""}${edit && !locked ? `<button class="btn sm ghost" id="cmImp">📤 ${L("استيراد الملف", "Import file")}</button>` : ""}</span></h2>
+  m.innerHTML = `<div class="card"><h2>💰 ${esc(CM.title || L("عمولة الأسمدة", "Fertilizer commission"))} — ${esc(monthLabel(CM.month))} ${cstTag(CM.status, !!saved)} ${saved ? `<span class="note">${L("إعداد", "Prepared")}: ${esc(CM.prepared_by || CM.created_by_name || "—")}${CM.reviewed_by ? " • " + L("مراجعة", "Reviewed") + ": " + esc(CM.reviewed_by) : ""}${CM.approved_by ? " • " + L("المدير العام", "GM") + ": " + esc(CM.approved_by) : ""}</span>` : ""}
+      <span class="act">${can("x.export") ? `<button class="btn sm ghost" id="cmTpl">📥 ${L("ملف إدخال البيانات (Excel)", "Data entry file (Excel)")}</button>` : ""}${edit && !locked ? `<button class="btn sm ghost" id="cmImp" title="${L("ملف الإدخال، أو تقارير محاسبي الفروع (يمكن اختيار أكثر من ملف)", "Data file or branch accountant reports (multiple allowed)")}">📤 ${L("استيراد الملف / تقارير الفروع", "Import file / branch reports")}</button>` : ""}</span></h2>
     <div class="toolbar"><label>${L("الشهر", "Month")} <input type="month" id="cmM" value="${esc(CM.month)}"></label>
       ${!locked ? `<label>${L("الضريبة %", "VAT %")} ${inp("vat", CM.vat, { w: 60 })}</label><label>${L("حد المديونية +90 يوم للحجز", "Debt 90+ hold limit")} ${inp("limit", CM.limit, { w: 110 })}</label><label>${esc(CM.baseline_label || L("متوسط التحصيلات الأساسي", "Baseline"))} ${inp("baseline", CM.baseline, { w: 120 })}</label>` : `<span class="note">${L("الضريبة", "VAT")} ${fmtM(CM.vat)}% • ${L("حد الحجز", "Hold limit")} ${fmtM(CM.limit)} • ${esc(CM.baseline_label || "")} ${fmtM(CM.baseline, 2)}</span>`}
       <span class="sp"></span>${edit && !locked && saved ? "" : ""}${edit && !locked ? `<button class="btn sm ghost" id="cmRe" title="${L("يعيد المستفيدين والنسب من شاشة «النسب والمستفيدون» مع الإبقاء على المبيعات والتحصيلات", "Reload beneficiaries/rates from setup, keep sales")}">🔄 ${L("تحديث النسب من الإعداد", "Reload rates")}</button>` : ""}</div>
     <p class="note">${L("عمولة الفرع = التحصيلات ÷ (1 + الضريبة) × نسبة الفرع. يُحجز نصيب المستفيد تلقائياً إذا زادت مديونيته لأكثر من 90 يوماً عن الحد، ويمكن اختيار «صرف» أو «حجز» يدوياً.", "Branch commission = collections ÷ (1 + VAT) × branch rate. A share is held automatically when 90+ day debt exceeds the limit.")}</p>
     <div id="cmK"></div></div>
-    <div class="card"><h2>🏬 ${L("الفروع والمستفيدون", "Branches & beneficiaries")}</h2><div class="tw"><table class="cm-t"><thead><tr><th>${L("البيان", "Description")}</th><th class="n">${L("المبيعات", "Sales")}</th><th class="n">${L("التحصيلات", "Collections")}</th><th class="n">${L("بدون الضريبة", "Net of VAT")}</th><th class="n">${L("النسبة %", "Rate %")}</th><th class="n">${L("العمولة", "Commission")}</th><th class="n">${L("مديونية +90", "Debt 90+")}</th><th>${L("الصرف", "Payment")}</th><th class="n">${L("العمولة المصروفة", "Paid")}</th></tr></thead><tbody>
-      ${CM.groups.map((g, gi) => `<tr class="cm-g"><td><b>${esc(g.name)}</b></td><td class="n">${inp(`groups.${gi}.sales`, g.sales)}</td><td class="n">${inp(`groups.${gi}.coll`, g.coll)}</td><td class="n" data-o="g${gi}.net"></td><td class="n">${inp(`groups.${gi}.rate`, g.rate, { w: 60 })}</td><td class="n"><b data-o="g${gi}.comm"></b></td><td></td><td></td><td class="n" data-o="g${gi}.paid"></td></tr>
+    <div class="card"><h2>🏬 ${L("الفروع والمستفيدون", "Branches & beneficiaries")}</h2><div class="tw"><table class="cm-t"><thead><tr><th>${L("البيان", "Description")}</th><th class="n">${L("المبيعات (بدون الضريبة)", "Sales (net of VAT)")}</th><th class="n">${L("التحصيلات", "Collections")}</th><th class="n">${L("التحصيلات بدون الضريبة", "Collections net of VAT")}</th><th class="n">${L("النسبة %", "Rate %")}</th><th class="n">${L("العمولة", "Commission")}</th><th class="n">${L("مديونية +90", "Debt 90+")}</th><th>${L("الصرف", "Payment")}</th><th class="n">${L("العمولة المصروفة", "Paid")}</th></tr></thead><tbody>
+      ${CM.groups.map((g, gi) => `<tr class="cm-g"><td><span class="tag">${esc(g.code || "—")}</span> <b>${esc(g.name)}</b>${g.note ? `<div class="note" style="font-size:.78rem">⚠ ${esc(g.note)}</div>` : ""}</td><td class="n">${inp(`groups.${gi}.sales`, g.sales)}</td><td class="n">${inp(`groups.${gi}.coll`, g.coll)}</td><td class="n" data-o="g${gi}.net"></td><td class="n">${inp(`groups.${gi}.rate`, g.rate, { w: 60 })}</td><td class="n"><b data-o="g${gi}.comm"></b></td><td></td><td></td><td class="n" data-o="g${gi}.paid"></td></tr>
         ${g.ben.map((b, bi) => `<tr><td style="padding-inline-start:22px">${esc(b.name)}</td><td></td><td></td><td></td><td class="n">${inp(`groups.${gi}.ben.${bi}.pct`, b.pct, { w: 60 })}</td><td class="n" data-o="g${gi}.b${bi}.amt"></td><td class="n">${inp(`groups.${gi}.ben.${bi}.debt`, b.debt, { w: 110 })}</td>
           <td>${locked ? `<span data-o="g${gi}.b${bi}.st"></span>` : `<select data-v="groups.${gi}.ben.${bi}.hold_mode">${HOLD().map(h => `<option value="${h[0]}" ${(b.hold_mode || "auto") === h[0] ? "selected" : ""}>${esc(h[1])}</option>`).join("")}</select> <span data-o="g${gi}.b${bi}.st"></span>`}</td><td class="n" data-o="g${gi}.b${bi}.paid"></td></tr>`).join("")}
         <tr class="cm-u" data-o="g${gi}.urow"><td style="padding-inline-start:22px" colspan="5">${L("غير موزع (لا يدخل في الإجمالي)", "Unallocated (not in total)")} — ${esc(g.name)}</td><td class="n" data-o="g${gi}.un"></td><td colspan="3"></td></tr>`).join("")}
@@ -97,12 +111,14 @@ VIEW_FN["comm/calc"] = (m) => {
     <div class="card"><h2>👥 ${L("عمولات على إجمالي الفروع", "Commissions on all branches")}</h2><div class="tw"><table class="cm-t"><thead><tr><th>${L("المستفيد", "Beneficiary")}</th><th>${L("الطريقة", "Method")}</th><th class="n">${L("الأساس", "Base")}</th><th class="n">${L("النسبة %", "Rate %")}</th><th class="n">${L("العمولة", "Commission")}</th><th>${L("الصرف", "Payment")}</th><th class="n">${L("المصروف", "Paid")}</th></tr></thead><tbody>
       ${CM.glob.map((x, i) => `<tr><td>${esc(x.name)}</td><td>${esc((GKIND().find(k => k[0] === x.kind) || ["", ""])[1])}</td><td class="n" data-o="x${i}.base"></td><td class="n">${inp(`glob.${i}.pct`, x.pct, { w: 70 })}</td><td class="n"><b data-o="x${i}.amt"></b></td><td>${locked ? `<span data-o="x${i}.st"></span>` : `<select data-v="glob.${i}.hold_mode">${HOLD().filter(h => h[0] !== "auto").map(h => `<option value="${h[0]}" ${(x.hold_mode || "pay") === h[0] ? "selected" : ""}>${esc(h[1])}</option>`).join("")}</select>`}</td><td class="n" data-o="x${i}.paid"></td></tr>`).join("") || `<tr><td colspan="7" class="note">${L("لا يوجد", "None")}</td></tr>`}
       </tbody></table></div>
+      ${repsCard(CM)}
       <div class="form mt"><div class="full"><label>${L("ملاحظات", "Notes")}</label>${locked ? `<div>${esc(CM.notes || "—")}</div>` : `<input id="cmN" value="${esc(CM.notes || "")}">`}</div></div>
       <div class="row mt"><span class="sp"></span>
         ${can("x.export") ? `<button class="btn ghost" id="cmPr">🖨️ ${L("طباعة", "Print")}</button><button class="btn ghost" id="cmPdf">📕 PDF</button><button class="btn ghost" id="cmJ">📗 ${L("قيد الصرف (Excel)", "Payment entry (Excel)")}</button>` : ""}${can("x.whatsapp") ? `<button class="btn wa" id="cmWa">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}
         ${edit && !locked ? `<button class="btn" id="cmSv">💾 ${L("حفظ", "Save")}</button>` : ""}
-        ${(isAdmin() || can("c.approve")) && CM.status !== "approved" && saved ? `<button class="btn green" id="cmAp">✅ ${L("اعتماد العمولة", "Approve")}</button>` : ""}
-        ${(isAdmin() || can("c.approve")) && CM.status === "approved" ? `<button class="btn ghost" id="cmUn">↩️ ${L("إلغاء الاعتماد للتعديل", "Unapprove")}</button>` : ""}
+        ${canReview() && saved && (CM.status || "draft") === "draft" ? `<button class="btn" id="cmRv">✔️ ${L("تمت المراجعة", "Mark reviewed")}</button>` : ""}
+        ${canGM() && saved && CM.status === "reviewed" ? `<button class="btn green" id="cmAp">✅ ${L("اعتماد المدير العام", "GM approval")}</button>` : ""}
+        ${(canReview() || canGM()) && saved && CM.status && CM.status !== "draft" ? `<button class="btn ghost" id="cmUn">↩️ ${L("إرجاع للمحاسب للتعديل", "Return to accountant")}</button>` : ""}
         ${isAdmin() && saved && CM.status !== "approved" ? `<button class="btn red" id="cmDel">🗑️</button>` : ""}
       </div></div>`;
   const get = (o, path) => path.split(".").reduce((a, k) => a == null ? a : a[k], o);
@@ -132,11 +148,11 @@ VIEW_FN["comm/calc"] = (m) => {
   $("cmM").onchange = async () => {
     const ym = $("cmM").value; if (!ym) return;
     if (!saved && CM.groups.some(g => num(g.sales) || num(g.coll)) && !await ask(L("لم تحفظ بيانات هذا الشهر. الانتقال بدون حفظ؟", "Unsaved data. Switch month?"))) { $("cmM").value = CM.month; return; }
-    const r = Store.get("comm", "M-" + ym); CM = r ? JSON.parse(JSON.stringify(r)) : newMonthRec(ym); route(true);
+    CM = commRec("M-" + ym) || newMonthRec(ym); route(true);
   };
   if ($("cmRe")) $("cmRe").onclick = () => {
     const n = newMonthRec(CM.month);
-    n.groups.forEach(g => { const o = CM.groups.find(x => x.name === g.name); if (o) { g.sales = o.sales; g.coll = o.coll; g.ben.forEach(b => { const ob = o.ben.find(y => y.name === b.name); if (ob) { b.debt = ob.debt; b.hold_mode = ob.hold_mode; } }); } });
+    n.groups.forEach(g => { const o = CM.groups.find(x => String(x.code) === String(g.code)); if (o) { g.sales = o.sales; g.coll = o.coll; g.ben.forEach(b => { const ob = o.ben.find(y => y.name === b.name); if (ob) { b.debt = ob.debt; b.hold_mode = ob.hold_mode; } }); } });
     Object.assign(CM, { groups: n.groups, glob: n.glob, vat: n.vat, limit: n.limit, baseline: n.baseline, baseline_label: n.baseline_label, base: n.base, bank_acct: n.bank_acct, bank_name: n.bank_name, title: n.title });
     toast(L("✓ تم تحديث النسب والمستفيدين", "✓ Rates reloaded")); route(true);
   };
@@ -144,14 +160,17 @@ VIEW_FN["comm/calc"] = (m) => {
     const C = commCalc(CM);
     const rec = { ...JSON.parse(JSON.stringify(CM)), totals: C.T, status: status || CM.status || "draft" };
     if (!saved) Object.assign(rec, { created_by: me.email, created_by_name: me.full_name, created_at: nowIso() });
+    if (!status || status === "draft") Object.assign(rec, { prepared_by: me.full_name, prepared_email: me.email, prepared_at: nowIso() });
+    if (status === "reviewed") Object.assign(rec, { reviewed_by: me.full_name, reviewed_email: me.email, reviewed_at: nowIso() });
     if (status === "approved") Object.assign(rec, { approved_by: me.full_name, approved_email: me.email, approved_at: nowIso() });
-    if (status === "draft") { delete rec.approved_by; delete rec.approved_email; delete rec.approved_at; }
-    await Store.put("comm", rec); await Store.log(saved ? "update" : "create", "comm", rec.month, `${L("عمولة", "Commission")} ${rec.month} • ${L(status === "approved" ? "اعتماد" : "حفظ", status === "approved" ? "approved" : "saved")}`);
+    if (status === "draft") ["reviewed_by", "reviewed_email", "reviewed_at", "approved_by", "approved_email", "approved_at"].forEach(k => delete rec[k]);
+    await Store.put("comm", rec); await Store.log(saved ? "update" : "create", "comm", rec.month, `${L("عمولة", "Commission")} ${rec.month} • ${status ? CST()[status][1] : L("حفظ", "saved")}`);
     CM = JSON.parse(JSON.stringify(rec)); toast(L("✓ تم الحفظ", "✓ Saved")); route(true);
   };
   if ($("cmSv")) $("cmSv").onclick = () => doSave();
-  if ($("cmAp")) $("cmAp").onclick = async () => { if (!await ask(L(`اعتماد عمولة ${monthLabel(CM.month)}؟ لن يمكن تعديلها إلا بإلغاء الاعتماد.`, "Approve this commission?"))) return; await doSave("approved"); };
-  if ($("cmUn")) $("cmUn").onclick = async () => { if (!await ask(L("إلغاء الاعتماد لإتاحة التعديل؟", "Unapprove to allow edits?"))) return; await doSave("draft"); };
+  if ($("cmRv")) $("cmRv").onclick = async () => { if (!await ask(L(`تأكيد مراجعة عمولة ${monthLabel(CM.month)}؟`, "Confirm review?"))) return; await doSave("reviewed"); };
+  if ($("cmAp")) $("cmAp").onclick = async () => { if (!await ask(L(`اعتماد عمولة ${monthLabel(CM.month)} من المدير العام؟`, "GM approval?"))) return; await doSave("approved"); };
+  if ($("cmUn")) $("cmUn").onclick = async () => { if (!await ask(L("إرجاع الكشف للمحاسب للتعديل؟ ستُلغى المراجعة والاعتماد.", "Return to accountant? Review and approval are cleared."))) return; await doSave("draft"); };
   if ($("cmDel")) $("cmDel").onclick = async () => { if (!await ask(L("حذف عمولة هذا الشهر؟", "Delete this month?"))) return; await Store.del("comm", CM.id); await Store.log("delete", "comm", CM.month, ""); CM = null; route(true); };
   const file = () => `Commission_${CM.month}`;
   if ($("cmPr")) $("cmPr").onclick = () => printDoc(withDoc(() => commDocHtml(commCalc(CM))));
@@ -159,20 +178,28 @@ VIEW_FN["comm/calc"] = (m) => {
   if ($("cmWa")) $("cmWa").onclick = () => { const C = commCalc(CM); sendWhatsApp(withDoc(() => commDocHtml(C)), file(), `${C.title} — ${monthLabel(C.month)}\n${L("إجمالي العمولة", "Total commission")}: ${fmtM(C.T.comm, 2)}\n${L("المصروف", "Paid")}: ${fmtM(C.T.paid, 2)}\n${L("محجوز", "Held")}: ${fmtM(C.T.held, 2)}`, ""); };
   if ($("cmJ")) $("cmJ").onclick = () => commJournal(commCalc(CM));
   if ($("cmTpl")) $("cmTpl").onclick = () => commTemplate(CM);
-  if ($("cmImp")) $("cmImp").onclick = async () => { const f = await pickFile(".xlsx,.xls"); if (f) await commImport(f); };
+  if ($("cmImp")) $("cmImp").onclick = () => { const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".xlsx,.xls,.xlsm"; inp.multiple = true; inp.onchange = () => commImport([...inp.files]); inp.click(); };
 };
 
+// تقارير محاسبي الفروع المستوردة (للعرض)
+function repsCard(M) {
+  const R = (M.groups || []).flatMap(g => (g.reps || []).map(r => ({ code: g.code, br: g.name, ...r })));
+  if (!R.length) return "";
+  const pc = v => v ? Math.round(num(v) * 100) + "%" : "";
+  return `<details class="mt"><summary style="cursor:pointer;font-weight:800;color:var(--navy)">📋 ${L("تقارير محاسبي الفروع المستوردة", "Imported branch accountant reports")} (${R.length})</summary><div class="tw mt">${tableHtml([{ k: "code", t: L("كود", "Code") }, { k: "br", t: L("الفرع", "Branch") }, { k: "name", t: L("المندوب", "Representative") }, { k: "sales", t: L("مبيعات الشهر", "Sales"), n: 1, d: 2 }, { k: "sales_cmp", t: L("مقارن", "Comparison"), n: 1, d: 2 }, { k: "sales_g", t: L("نمو", "Growth"), f: r => pc(r.sales_g || (num(r.sales_cmp) ? (r.sales - r.sales_cmp) / r.sales_cmp : 0)) }, { k: "coll", t: L("تحصيل الشهر", "Collections"), n: 1, d: 2 }, { k: "coll_cmp", t: L("مقارن", "Comparison"), n: 1, d: 2 }, { k: "coll_g", t: L("نمو", "Growth"), f: r => pc(r.coll_g || (num(r.coll_cmp) ? (r.coll - r.coll_cmp) / r.coll_cmp : 0)) }, { k: "coll90", t: L("تحصيلات +90", "Coll. 90+"), n: 1, d: 2 }, { k: "debt90", t: L("مديونية +90", "Debt 90+"), n: 1, d: 2 }, { k: "recon", t: L("المطابقات", "Reconciliations"), f: r => pc(r.recon) }, { k: "notices", t: L("الإشعارات", "Notices"), f: r => pc(r.notices) }, { k: "notes", t: L("ملاحظات", "Notes") }], R)}</div></details>`;
+}
 /* ---------- نموذج الطباعة ---------- */
 function commDocHtml(C) {
   const T = C.T, n2 = v => `<td style="direction:ltr;text-align:end">${v === "" || v == null ? "" : fmtM(v, 2)}</td>`;
   const held = `<td style="text-align:center;background:#fff3c4;font-weight:800">${L("محجوز", "Held")}</td>`;
-  const rows = C.groups.map(g => `<tr style="background:#dff0d8;font-weight:800"><td>${esc(g.name)}</td>${n2(g.sales)}${n2(g.coll)}${n2(g.net)}<td style="text-align:center">${fmtM(g.rate, 3)}%</td>${n2(g.comm)}<td></td>${n2(g.ben.reduce((a, b) => a + b.paid, 0))}</tr>
+  const rows = C.groups.map(g => `<tr style="background:#dff0d8;font-weight:800"><td>${esc(g.code ? g.code + " • " : "")}${esc(g.name)}</td>${n2(g.sales)}${n2(g.coll)}${n2(g.net)}<td style="text-align:center">${fmtM(g.rate, 3)}%</td>${n2(g.comm)}<td></td>${n2(g.ben.reduce((a, b) => a + b.paid, 0))}</tr>
     ${g.ben.map(b => `<tr><td style="padding-inline-start:18px">${esc(b.name)}</td><td></td><td></td><td></td><td style="text-align:center">${fmtM(b.pct, 3)}%</td>${n2(b.amt)}${n2(num(b.debt) || "")}${b.held ? held : n2(b.paid)}</tr>`).join("")}
+    ${g.note ? `<tr style="color:#a3402f;font-size:10.5px"><td colspan="8">⚠ ${esc(g.note)}</td></tr>` : ""}
     ${g.unalloc > 0.004 ? `<tr style="color:#777"><td style="padding-inline-start:18px">${L("غير موزع", "Unallocated")} — ${esc(g.name)}</td><td></td><td></td><td></td><td></td>${n2(g.unalloc)}<td colspan="2" style="font-size:10px">${L("لا يدخل في الإجمالي", "not in total")}</td></tr>` : ""}`).join("");
   const grows = C.glob.map(x => `<tr><td>${esc(x.name)}</td><td colspan="2" style="font-size:10.5px">${esc((GKIND().find(k => k[0] === x.kind) || ["", ""])[1])}</td>${n2(x.baseAmt)}<td style="text-align:center">${fmtM(x.pct, 4)}%</td>${n2(x.amt)}<td></td>${x.held ? held : n2(x.paid)}</tr>`).join("");
   const th = `<tr><th>${L("البيان", "Description")}</th><th>${L("المبيعات", "Sales")}</th><th>${L("التحصيلات", "Collections")}</th><th>${L("بدون الضريبة", "Net of VAT")}</th><th>${L("النسبة", "Rate")}</th><th>${L("العمولة", "Commission")}</th><th>${L("مديونية +90", "Debt 90+")}</th><th>${L("العمولة المصروفة", "Paid")}</th></tr>`;
   return docHtml(`${C.title || L("عمولة الأسمدة", "Fertilizer commission")} — ${monthLabel(C.month)}`, `
-    <div class="kv"><div><b>${L("عن شهر", "Month")}</b>${esc(monthLabel(C.month))}</div><div><b>${L("الضريبة", "VAT")}</b>${fmtM(C.vat)}%</div><div><b>${L("الحالة", "Status")}</b>${C.status === "approved" ? L("معتمدة", "Approved") : L("مسودة", "Draft")}</div>
+    <div class="kv"><div><b>${L("عن شهر", "Month")}</b>${esc(monthLabel(C.month))}</div><div><b>${L("الضريبة", "VAT")}</b>${fmtM(C.vat)}%</div><div><b>${L("الحالة", "Status")}</b>${esc((CST()[C.status || "draft"] || [])[1] || "")}</div>
       <div><b>${L("إجمالي المبيعات", "Total sales")}</b>${fmtM(T.sales, 2)}</div><div><b>${L("إجمالي التحصيلات", "Total collections")}</b>${fmtM(T.coll, 2)}</div><div><b>${L("التحصيلات بدون الضريبة", "Net collections")}</b>${fmtM(T.net, 2)}</div></div>
     <table style="margin-top:8px"><thead>${th}</thead><tbody>${rows}
       <tr style="background:#1f4e3d;color:#fff;font-weight:800"><td>${L("إجمالي الفروع", "Branches total")}</td>${n2(T.sales)}${n2(T.coll)}${n2(T.net)}<td></td>${n2(T.branchComm)}<td></td>${n2(C.groups.reduce((a, g) => a + g.ben.reduce((s, b) => s + b.paid, 0), 0))}</tr></tbody></table>
@@ -183,8 +210,13 @@ function commDocHtml(C) {
       <tr style="background:#fff3c4;font-weight:800"><td colspan="4" style="text-align:center">${L("تم احتساب عمولة", "Commission calculated")} ${fmtM(T.comm, 2)} ${L("عن تحصيلات", "on collections of")} ${fmtM(T.net, 2)} ${L("ومبيعات", "and sales of")} ${fmtM(T.sales, 2)}</td></tr>
       ${num(C.baseline) ? `<tr><td>${esc(C.baseline_label || L("متوسط التحصيلات الأساسي", "Baseline"))}</td>${n2(C.baseline)}<td>${L("الزيادة عن المتوسط", "Growth over baseline")}</td>${n2(T.growth)}</tr>` : ""}
     </tbody></table>
+    <h3>${L("إجمالي كل فرع", "Total per branch")}</h3>
+    <table><thead><tr><th>${L("كود", "Code")}</th><th>${L("الفرع", "Branch")}</th><th>${L("المبيعات", "Sales")}</th><th>${L("التحصيلات", "Collections")}</th><th>${L("بدون الضريبة", "Net of VAT")}</th><th>${L("العمولة", "Commission")}</th><th>${L("الموزع", "Allocated")}</th><th>${L("المصروف", "Paid")}</th><th>${L("محجوز", "Held")}</th></tr></thead><tbody>
+      ${C.groups.map(g => { const pd = g.ben.reduce((a, b) => a + b.paid, 0); return `<tr><td style="text-align:center">${esc(g.code || "")}</td><td>${esc(g.name)}</td>${n2(g.sales)}${n2(g.coll)}${n2(g.net)}${n2(g.comm)}${n2(g.alloc)}${n2(pd)}${n2(r2(g.alloc - pd) || "")}</tr>`; }).join("")}
+      ${C.glob.length ? `<tr><td></td><td>${L("عمولات على إجمالي الفروع", "General commissions")}</td><td></td><td></td><td></td>${n2(T.globComm)}${n2(T.globComm)}${n2(C.glob.reduce((a, x) => a + x.paid, 0))}${n2(r2(T.globComm - C.glob.reduce((a, x) => a + x.paid, 0)) || "")}</tr>` : ""}
+      <tr style="background:#1f4e3d;color:#fff;font-weight:800"><td></td><td>${L("الإجمالي", "Total")}</td>${n2(T.sales)}${n2(T.coll)}${n2(T.net)}${n2(r2(T.branchComm + T.unalloc + T.globComm))}${n2(T.comm)}${n2(T.paid)}${n2(T.held)}</tr></tbody></table>
     ${C.notes ? `<h3>${L("ملاحظات", "Notes")}</h3><div style="font-size:12px">${esc(C.notes)}</div>` : ""}
-    <div class="sig">${sigCell(L("إعداد", "Prepared by"), C.created_by_name || me.full_name, C.created_by || me.email)}<div>${L("المحاسب", "Accountant")}<br>&nbsp;</div>${C.approved_by ? sigCell(L("المدير العام", "General manager"), C.approved_by, C.approved_email) : `<div>${L("المدير العام", "General manager")}<br>&nbsp;</div>`}<div>${L("المراجعة", "Review")}<br>&nbsp;</div></div>`, { no: C.month, sub: today() });
+    <div class="sig" style="grid-template-columns:repeat(3,1fr)">${C.prepared_by || C.created_by_name ? sigCell(L("إعداد المحاسب", "Prepared by accountant"), C.prepared_by || C.created_by_name, C.prepared_email || C.created_by) : `<div>${L("إعداد المحاسب", "Prepared by accountant")}<br>&nbsp;</div>`}${C.reviewed_by ? sigCell(L("المراجعة", "Reviewed by"), C.reviewed_by, C.reviewed_email) : `<div>${L("المراجعة", "Reviewed by")}<br>&nbsp;</div>`}${C.approved_by ? sigCell(L("المدير العام", "General manager"), C.approved_by, C.approved_email) : `<div>${L("المدير العام", "General manager")}<br>&nbsp;</div>`}</div>`, { no: C.month, sub: today() });
 }
 
 /* ---------- قيد الصرف (Excel): مدين لكل مستفيد ودائن البنك ---------- */
@@ -205,48 +237,119 @@ function commJournal(C) {
   if (miss.length) toast(L("⚠ بدون رقم حساب: ", "⚠ Missing account no: ") + miss.join("، "), 6000);
 }
 
-/* ---------- ملف إدخال البيانات (تصدير قالب Excel ثم استيراده) ---------- */
-const CT = { meta: "بيانات الشهر", br: "الفروع", ben: "المستفيدون", glob: "عمولات عامة" };
+/* ---------- ملف إدخال البيانات: نفس شكل «التقرير الشهري لمندوبين الفروع» الذي يرسله محاسب الفرع ----------
+   ورقة «الإعدادات» + ورقة لكل فرع (كود-اسم) فيها: الفرع / التاريخ / جدول المندوبين بنفس أعمدة تقرير المحاسب.
+   الاستيراد يقبل هذا الملف، أو ملف محاسب فرع واحد كما هو (أو عدة ملفات معاً). */
+const REP_COLS = () => [
+  ["name", "إسم المندوب", [["مندوب"]]], ["sales", "مبيعات الشهر", [["مبيعاتالشهر"]], ["مقارن"]], ["sales_cmp", "مبيعات شهر مقارن", [["مبيعات", "مقارن"]]], ["sales_g", "معدل نمو المبيعات", [["نمو", "مبيعات"]]],
+  ["coll", "تحصيل الشهر", [["تحصيلالشهر"]], ["مقارن"]], ["coll_cmp", "تحصيل مقارن", [["تحصيل", "مقارن"]]], ["coll_g", "معدل النمو التحصيل", [["نمو", "تحصيل"]]],
+  ["coll90", "تحصيلات أكثر من 90 يوم", [["تحصيلات", "90"], ["تحصيلات", "٩٠"], ["تحصيلاتاكثر"]]], ["debt90", "مديونية أكثر من 90 يوم", [["مديونيه"]]], ["recon", "نسبة إنجاز المطابقات", [["مطابقات"]]], ["notices", "نسبة إنجاز الإشعارات", [["اشعارات"]]], ["notes", "ملاحظات", [["ملاحظ"]]]
+];
+const lastDay = ym => { const [y, m] = ym.split("-").map(Number); return `${pad(new Date(y, m, 0).getDate(), 2)}/${pad(m, 2)}/${y}`; };
 function commTemplate(M) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }, { RTL: true }, { RTL: true }, { RTL: true }] };
-  const add = (name, aoa, w) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, name); };
-  add(CT.meta, [["البند", "القيمة", "ملاحظة"], ["الشهر", M.month, "بصيغة YYYY-MM مثل 2026-11"], ["العنوان", M.title || "عمولة الأسمدة", ""], ["نسبة الضريبة %", num(M.vat), "التحصيلات تُقسم على (1 + الضريبة)"], ["حد المديونية أكثر من 90 يوم للحجز", num(M.limit), "يُحجز نصيب المستفيد إذا زادت مديونيته عن الحد"], ["متوسط التحصيلات الأساسي", num(M.baseline), M.baseline_label || ""], ["أساس العمولة", M.base === "sales" ? "المبيعات" : "التحصيلات", "التحصيلات أو المبيعات"], ["حساب البنك", M.bank_acct || "", M.bank_name || ""]], [34, 18, 46]);
-  add(CT.br, [["الفرع", "المبيعات", "التحصيلات", "نسبة العمولة %"], ...M.groups.map(g => [g.name, num(g.sales), num(g.coll), num(g.rate)])], [18, 16, 16, 14]);
-  add(CT.ben, [["الفرع", "المستفيد", "النسبة %", "مديونية أكثر من 90 يوم", "الصرف (تلقائي / حجز / صرف)", "رقم الحساب"], ...M.groups.flatMap(g => g.ben.map(b => [g.name, b.name, num(b.pct), num(b.debt), { auto: "تلقائي", hold: "حجز", pay: "صرف" }[b.hold_mode || "auto"], b.acct || ""]))], [16, 24, 10, 20, 24, 16]);
-  add(CT.glob, [["المستفيد", "الطريقة (إجمالي / زيادة)", "النسبة %", "الصرف (حجز / صرف)", "رقم الحساب"], ...M.glob.map(x => [x.name, x.kind === "growth" ? "زيادة" : "إجمالي", num(x.pct), x.hold_mode === "hold" ? "حجز" : "صرف", x.acct || ""])], [24, 22, 10, 16, 16]);
+  M = commNorm(JSON.parse(JSON.stringify(M)));
+  const wb = XLSX.utils.book_new(); const views = [];
+  const add = (name, ws) => { XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31)); views.push({ RTL: true }); };
+  const meta = XLSX.utils.aoa_to_sheet([["البند", "القيمة", "ملاحظة"], ["الشهر", M.month, "بصيغة YYYY-MM مثل 2026-11"], ["نسبة الضريبة %", num(M.vat), "التحصيلات تُقسم على (1 + الضريبة)"], ["المبيعات في التقارير شاملة الضريبة", "لا", "المبيعات في تقارير الفروع بدون الضريبة. اكتب «نعم» فقط إذا كانت شاملة"], ["حد المديونية أكثر من 90 يوم للحجز", num(M.limit), "يُحجز نصيب المندوب إذا زادت مديونيته عن الحد"], ["متوسط التحصيلات الأساسي", num(M.baseline), M.baseline_label || ""], [], ["كل فرع في ورقة مستقلة بنفس شكل «التقرير الشهري لمندوبين الفروع». يمكن أيضاً استيراد ملف محاسب الفرع كما هو."]]);
+  meta["!cols"] = [{ wch: 36 }, { wch: 16 }, { wch: 60 }]; add("الإعدادات", meta);
+  const H = REP_COLS().map(c => c[1]);
+  M.groups.forEach(g => {
+    const reps = g.reps && g.reps.length ? g.reps : g.ben.map(b => ({ name: b.name, debt90: num(b.debt) }));
+    const aoa = [["", "", "", "", "التقرير الشهري لمندوبين الفروع"], [], ["الفرع /", g.name, "كود الفرع", g.code || ""], ["التاريخ /", lastDay(M.month)], [], H];
+    reps.forEach(r => aoa.push(REP_COLS().map(c => c[0] === "name" || c[0] === "notes" ? (r[c[0]] || "") : r[c[0]] == null || c[0].endsWith("_g") ? "" : num(r[c[0]]))));
+    for (let i = 0; i < 6; i++) aoa.push(H.map(() => ""));
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    // معدلات النمو بمعادلات مثل ملف المحاسب
+    for (let r = 7; r < 7 + reps.length + 6; r++) { ws["D" + r] = { t: "n", f: `IF(C${r}=0,0,(B${r}-C${r})/C${r})`, z: "0%" }; ws["G" + r] = { t: "n", f: `IF(F${r}=0,0,(E${r}-F${r})/F${r})`, z: "0%" }; }
+    ws["!cols"] = [{ wch: 34 }, ...H.slice(1, -1).map(() => ({ wch: 15 })), { wch: 36 }];
+    add(`${g.code || "؟"}-${g.name}`, ws);
+  });
+  wb.Workbook = { Views: views };
   XLSX.writeFile(wb, `Commission_Data_${M.month}.xlsx`); Store.log("export", "comm", M.month, "template");
-  toast(L("✓ تم تنزيل الملف — اكتب المبيعات والتحصيلات والمديونيات ثم استورده", "✓ Downloaded — fill it, then import"), 5000);
+  toast(L("✓ تم تنزيل الملف — ورقة لكل فرع بنفس شكل تقرير محاسب الفرع. املأه ثم استورده", "✓ Downloaded — one sheet per branch"), 5000);
 }
-async function commImport(file) {
+// قراءة ورقة واحدة بشكل تقرير المحاسب → {name, code, month, reps[]}
+function parseRepSheet(rows, sheetName) {
+  const cell = (r, c) => String((rows[r] || [])[c] ?? "").trim();
+  let brName = "", code = "", date = null, hi = -1;
+  for (let r = 0; r < Math.min(rows.length, 30); r++) {
+    const row = rows[r] || [];
+    for (let c = 0; c < row.length; c++) {
+      const v = arNorm(row[c]);
+      const nextVal = () => { for (let k = c + 1; k < row.length; k++) if (String(row[k] ?? "").trim()) return row[k]; for (let k = c - 1; k >= 0; k--) if (String(row[k] ?? "").trim() && !/[\/:]$/.test(String(row[k]).trim())) return row[k]; return ""; };
+      if (!brName && /^فرع\/?:?$/.test(v)) brName = String(nextVal()).trim();
+      if (!code && v === "كودالفرع") code = String(nextVal()).trim();
+      if (!date && /^تاريخ\/?:?$/.test(v)) date = nextVal();
+    }
+    if (hi < 0 && row.some(x => arNorm(x).includes("مندوب")) && row.some(x => arNorm(x).includes("مبيعات"))) { hi = r; break; }
+  }
+  if (hi < 0) return null;
+  const head = rows[hi].map(x => arNorm(x).replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660));
+  const idx = {};
+  REP_COLS().forEach(([k, , any, not]) => { idx[k] = head.findIndex((h, i) => !Object.values(idx).includes(i) && any.some(a => a.every(w => h.includes(arNorm(w)))) && !(not || []).some(w => h.includes(arNorm(w)))); });
+  const reps = [];
+  for (let r = hi + 1; r < rows.length; r++) {
+    const row = rows[r] || [], o = {};
+    REP_COLS().forEach(([k]) => { const v = idx[k] >= 0 ? row[idx[k]] : ""; o[k] = k === "name" || k === "notes" ? String(v ?? "").trim() : (v === "" || v == null ? 0 : (typeof v === "number" ? v : num(String(v).replace("%", "")) / (/%/.test(String(v)) ? 100 : 1))); });
+    if (!o.name && !o.notes && !["sales", "sales_cmp", "coll", "coll_cmp", "coll90", "debt90"].some(k => num(o[k]))) continue;
+    reps.push(o);
+  }
+  if (!code) code = brCodeOf(brName) || String(sheetName || "").match(/^(\d+)-/)?.[1] || brCodeOf(sheetName);
+  let month = "";
+  if (typeof date === "number") { const d = new Date(Math.round((date - 25569) * 864e5)); month = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1, 2)}`; }
+  else if (date instanceof Date) month = `${date.getFullYear()}-${pad(date.getMonth() + 1, 2)}`;
+  else { const t = toLatinDigits(date || ""), a = t.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/), b = t.match(/(\d{4})[\/\-.](\d{1,2})/); if (a) month = `${a[3]}-${pad(a[2], 2)}`; else if (b) month = `${b[1]}-${pad(b[2], 2)}`; }
+  return { name: brName, code, month, reps };
+}
+async function commImport(files) {
   try {
-    const wb = XLSX.read(await file.arrayBuffer());
-    const sh = (name, i) => { const s = wb.Sheets[name] || wb.Sheets[wb.SheetNames[i]]; return s ? XLSX.utils.sheet_to_json(s, { header: 1, raw: true, defval: "" }) : []; };
-    const meta = sh(CT.meta, 0), br = sh(CT.br, 1).slice(1), ben = sh(CT.ben, 2).slice(1), gl = sh(CT.glob, 3).slice(1);
-    const mv = k => { const r = meta.find(x => String(x[0]).trim().startsWith(k)); return r ? r[1] : ""; };
-    const s = v => String(v ?? "").trim();
-    let ym = s(mv("الشهر")); if (/^\d{4}-\d{1,2}$/.test(ym)) ym = ym.slice(0, 5) + pad(ym.slice(5), 2); else ym = CM ? CM.month : prevMonth();
-    const hm = v => /حجز|hold/i.test(s(v)) ? "hold" : /صرف|pay/i.test(s(v)) ? "pay" : "auto";
-    const groups = br.filter(r => s(r[0])).map(r => ({ id: uid(), name: s(r[0]), sales: num(r[1]), coll: num(r[2]), rate: r[3] === "" ? 1 : num(r[3]), ben: [] }));
-    ben.filter(r => s(r[1])).forEach(r => { let g = groups.find(x => x.name === s(r[0])); if (!g) { g = { id: uid(), name: s(r[0]) || "—", sales: 0, coll: 0, rate: 1, ben: [] }; groups.push(g); } g.ben.push({ name: s(r[1]), pct: num(r[2]), debt: num(r[3]), hold_mode: hm(r[4]), acct: s(r[5]) }); });
-    if (!groups.length) throw new Error(L("لم أجد بيانات الفروع في الملف", "No branch rows found"));
-    const base = CM && CM.month === ym ? CM : newMonthRec(ym);
-    const ex = Store.get("comm", "M-" + ym);
-    if (ex && ex.status === "approved") throw new Error(L("عمولة هذا الشهر معتمدة — ألغِ الاعتماد أولاً", "This month is approved — unapprove first"));
-    CM = { ...(ex ? JSON.parse(JSON.stringify(ex)) : base), id: "M-" + ym, month: ym, title: s(mv("العنوان")) || base.title, vat: mv("نسبة الضريبة") === "" ? base.vat : num(mv("نسبة الضريبة")), limit: mv("حد المديونية") === "" ? base.limit : num(mv("حد المديونية")), baseline: mv("متوسط التحصيلات") === "" ? base.baseline : num(mv("متوسط التحصيلات")), base: /مبيعات/.test(s(mv("أساس العمولة"))) ? "sales" : "coll", bank_acct: s(mv("حساب البنك")) || base.bank_acct, groups,
-      glob: gl.filter(r => s(r[0])).map(r => ({ name: s(r[0]), kind: /زيادة|growth/i.test(s(r[1])) ? "growth" : "total", pct: num(r[2]), hold_mode: /حجز|hold/i.test(s(r[3])) ? "hold" : "pay", acct: s(r[4]) })), status: "draft" };
-    toast(L(`✓ تم استيراد ${groups.length} فرع و${groups.reduce((a, g) => a + g.ben.length, 0)} مستفيد — راجع ثم اضغط حفظ`, `✓ Imported — review then Save`), 6000);
+    files = [].concat(files || []); if (!files.length) return;
+    let meta = null; const blocks = [];
+    for (const file of files) {
+      const wb = XLSX.read(await file.arrayBuffer(), { cellDates: false });
+      for (const sn of wb.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: "" });
+        if (/الاعدادات|الإعدادات|بيانات الشهر/.test(sn)) { meta = rows; continue; }
+        const b = parseRepSheet(rows, sn); if (b && b.reps.length) blocks.push(b);
+      }
+    }
+    if (!blocks.length) throw new Error(L("لم أجد في الملف جدول «إسم المندوب / مبيعات الشهر / تحصيل الشهر»", "No representative table found"));
+    const mv = k => { const r = (meta || []).find(x => String(x[0]).trim().startsWith(k)); return r ? r[1] : ""; };
+    let ym = String(mv("الشهر") || "").trim(); if (/^\d{4}-\d{1,2}$/.test(ym)) ym = ym.slice(0, 5) + pad(ym.slice(5), 2); else ym = blocks.find(b => b.month)?.month || (CM ? CM.month : prevMonth());
+    const ex = commRec("M-" + ym);
+    if (ex && ex.status && ex.status !== "draft") throw new Error(L("عمولة هذا الشهر مراجعة أو معتمدة — أرجعها للمحاسب أولاً", "This month is reviewed/approved — return it first"));
+    const M = CM && CM.month === ym ? CM : (ex || newMonthRec(ym));
+    if (meta) { if (mv("نسبة الضريبة") !== "") M.vat = num(mv("نسبة الضريبة")); if (mv("حد المديونية") !== "") M.limit = num(mv("حد المديونية")); if (mv("متوسط التحصيلات") !== "") M.baseline = num(mv("متوسط التحصيلات")); }
+    const grossSales = !!meta && /نعم|yes/i.test(String(mv("المبيعات في التقارير شاملة"))); // المبيعات في تقارير الفروع بدون الضريبة (تأكيد المدير)
+    M.sales_gross = grossSales;
+    const vf = 1 + num(M.vat) / 100, done = [], unknown = [];
+    blocks.forEach(b => {
+      if (!b.code) { unknown.push(b.name || "?"); return; }
+      let g = M.groups.find(x => String(x.code) === String(b.code));
+      if (!g) { g = { id: uid(), code: b.code, name: brNameOf(b.code) || b.name, rate: 1, sales: 0, coll: 0, ben: [] }; M.groups.push(g); }
+      const sum = k => r2(b.reps.reduce((a, r) => a + num(r[k]), 0));
+      g.sales_in = sum("sales"); g.sales = grossSales ? r2(g.sales_in / vf) : g.sales_in; g.coll = sum("coll");
+      g.reps = b.reps;
+      const other = [];
+      g.ben.forEach(x => { x.debt = 0; });
+      b.reps.forEach(r => { const bn = r.name && g.ben.find(x => arNorm(r.name).includes(arNorm(x.name))); if (bn) bn.debt = r2(num(bn.debt) + num(r.debt90)); else if (num(r.debt90)) other.push(`${r.name || r.notes || "—"}: ${fmtM(r.debt90, 2)}`); });
+      g.note = other.length ? L("مديونيات أخرى +90 يوم", "Other 90+ debts") + " — " + other.join(" • ") : "";
+      done.push(`${g.code}-${g.name}`);
+    });
+    commNorm(M); M.id = "M-" + ym; M.month = ym; M.status = "draft"; CM = M;
+    toast(L(`✓ تم استيراد ${done.length} فرع (${done.join("، ")})`, `✓ Imported ${done.length} branches`) + (unknown.length ? L(` — لم أتعرف على: ${unknown.join("، ")}`, ` — unknown: ${unknown.join(", ")}`) : "") + L(" — راجع ثم اضغط حفظ", " — review then Save"), 8000);
     if (location.hash !== "#comm/calc") go("comm", "calc"); else route(true);
-  } catch (e) { toast("⚠ " + (e.message || e), 6000); }
+  } catch (e) { toast("⚠ " + (e.message || e), 7000); }
 }
 
 /* ============================ سجل العمولات ============================ */
 VIEW_FN["comm/list"] = (m) => {
   const R = commMonths();
   m.innerHTML = `<div class="card"><h2>📚 ${L("سجل العمولات الشهرية", "Monthly commission records")} <span class="act">${can("c.edit") ? `<button class="btn sm green" id="clNew">➕ ${L("عمولة شهر جديد", "New month")}</button>` : ""}${exportBar("cml")}</span></h2><div id="clT"></div></div>`;
-  const cols = [{ k: "mN", t: L("الشهر", "Month") }, { k: "sales", t: L("المبيعات", "Sales"), n: 1, d: 2, sum: 1 }, { k: "coll", t: L("التحصيلات", "Collections"), n: 1, d: 2, sum: 1 }, { k: "net", t: L("بدون الضريبة", "Net"), n: 1, d: 2, sum: 1 }, { k: "comm", t: L("إجمالي العمولة", "Commission"), n: 1, d: 2, sum: 1 }, { k: "paid", t: L("المصروف", "Paid"), n: 1, d: 2, sum: 1 }, { k: "held", t: L("محجوز", "Held"), n: 1, d: 2, sum: 1 }, { k: "stN", t: L("الحالة", "Status"), f: r => r.status === "approved" ? `<span class="tag green">✅ ${L("معتمدة", "Approved")}</span>` : `<span class="tag amber">📝 ${L("مسودة", "Draft")}</span>` }, { k: "by", t: L("إعداد", "By") }];
-  const rows = R.map(r => { const T = commCalc(r).T; return { ...r, mN: monthLabel(r.month), sales: T.sales, coll: T.coll, net: T.net, comm: T.comm, paid: T.paid, held: T.held, stN: r.status === "approved" ? L("معتمدة", "Approved") : L("مسودة", "Draft"), by: r.created_by_name || "" }; });
-  mountTable($("clT"), cols, rows, { total: 1, click: r => { CM = JSON.parse(JSON.stringify(Store.get("comm", r.id))); go("comm", "calc"); }, empty: L("لا توجد عمولات محفوظة بعد", "No records yet") });
+  const cols = [{ k: "mN", t: L("الشهر", "Month") }, { k: "sales", t: L("المبيعات", "Sales"), n: 1, d: 2, sum: 1 }, { k: "coll", t: L("التحصيلات", "Collections"), n: 1, d: 2, sum: 1 }, { k: "net", t: L("بدون الضريبة", "Net"), n: 1, d: 2, sum: 1 }, { k: "comm", t: L("إجمالي العمولة", "Commission"), n: 1, d: 2, sum: 1 }, { k: "paid", t: L("المصروف", "Paid"), n: 1, d: 2, sum: 1 }, { k: "held", t: L("محجوز", "Held"), n: 1, d: 2, sum: 1 }, { k: "stN", t: L("الحالة", "Status"), f: r => cstTag(r.status) }, { k: "by", t: L("إعداد", "By") }];
+  const rows = R.map(r => { const T = commCalc(r).T; return { ...r, mN: monthLabel(r.month), sales: T.sales, coll: T.coll, net: T.net, comm: T.comm, paid: T.paid, held: T.held, stN: (CST()[r.status || "draft"] || [])[1], by: r.created_by_name || "" }; });
+  mountTable($("clT"), cols, rows, { total: 1, click: r => { CM = commRec(r.id); go("comm", "calc"); }, empty: L("لا توجد عمولات محفوظة بعد", "No records yet") });
   if ($("clNew")) $("clNew").onclick = () => { CM = null; go("comm", "calc"); };
   wireExport(m, "cml", () => ({ title: L("سجل العمولات الشهرية", "Monthly commissions"), file: "Commission_Records", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
@@ -257,15 +360,15 @@ VIEW_FN["comm/sales"] = (m) => {
   const all = commMonths().slice().reverse(), years = [...new Set(all.map(r => r.month.slice(0, 4)))].sort().reverse();
   if (years.length && !years.includes(CSR.y)) CSR.y = years[0];
   const R = all.filter(r => r.month.startsWith(CSR.y)).map(commCalc);
-  const brs = [...new Set(R.flatMap(r => r.groups.map(g => g.name)))];
+  const brs = [...new Set(R.flatMap(r => r.groups.map(g => String(g.code || g.name))))].sort(brCmp);
   m.innerHTML = `<div class="card"><h2>📈 ${L("المبيعات والتحصيلات والعمولة", "Sales, collections & commission")} <span class="act">${exportBar("cs1")}</span></h2>
     <div class="toolbar"><select id="csY">${(years.length ? years : [CSR.y]).map(y => `<option ${y === CSR.y ? "selected" : ""}>${y}</option>`).join("")}</select>
       <div class="chips" id="csV">${[["sales", L("المبيعات", "Sales")], ["coll", L("التحصيلات", "Collections")], ["comm", L("العمولة", "Commission")]].map(c => `<button class="chip ${CSR.v === c[0] ? "on" : ""}" data-v="${c[0]}">${esc(c[1])}</button>`).join("")}</div></div>
     <div class="chart" style="height:300px"><canvas id="csC"></canvas></div><div id="csT" class="mt"></div></div>
     <div class="card"><h2>👥 ${L("العمولة حسب المستفيد", "Commission by beneficiary")} ${exportBar("cs2")}</h2><div id="csB"></div></div>`;
   const val = (g, v) => v === "sales" ? num(g.sales) : v === "coll" ? num(g.coll) : g.comm;
-  const cols = [{ k: "br", t: L("الفرع", "Branch") }, ...R.map(r => ({ k: r.month, t: monthLabel(r.month), n: 1, d: 0, sum: 1 })), { k: "tot", t: L("الإجمالي", "Total"), n: 1, d: 0, sum: 1 }];
-  const rows = brs.map(b => { const o = { br: b, tot: 0 }; R.forEach(r => { const g = r.groups.find(x => x.name === b); o[r.month] = g ? val(g, CSR.v) : 0; o.tot += o[r.month]; }); return o; });
+  const cols = [{ k: "code", t: L("كود", "Code") }, { k: "br", t: L("الفرع", "Branch") }, ...R.map(r => ({ k: r.month, t: monthLabel(r.month), n: 1, d: 0, sum: 1 })), { k: "tot", t: L("الإجمالي", "Total"), n: 1, d: 0, sum: 1 }];
+  const rows = brs.map(b => { const o = { code: b, br: brNameOf(b) || b, tot: 0 }; R.forEach(r => { const g = r.groups.find(x => String(x.code || x.name) === b); o[r.month] = g ? val(g, CSR.v) : 0; o.tot += o[r.month]; }); return o; });
   if (CSR.v === "comm") { const o = { br: L("عمولات عامة", "General"), tot: 0 }; R.forEach(r => { o[r.month] = r.T.globComm; o.tot += o[r.month]; }); rows.push(o); }
   mountTable($("csT"), cols, rows, { total: 1, empty: L("لا توجد بيانات — احفظ عمولة شهر أولاً", "No data yet") });
   const P = new Map();
@@ -284,6 +387,8 @@ VIEW_FN["comm/sales"] = (m) => {
 };
 
 /* ============================ النسب والمستفيدون ============================ */
+const brList = () => { const b = branchesSorted(); return b.length ? b.map(x => [String(x.code), x.name]) : BR_DEFAULT; };
+const brOpts = code => brList().map(x => `<option value="${esc(x[0])}" ${String(code) === x[0] ? "selected" : ""}>${esc(x[0])} • ${esc(x[1])}</option>`).join("");
 VIEW_FN["comm/setup"] = (m) => {
   VIEW_LIVE = false;
   if (!can("c.edit")) { m.innerHTML = `<div class="card empty">${L("غير مسموح", "Not allowed")}</div>`; return; }
@@ -301,7 +406,7 @@ VIEW_FN["comm/setup"] = (m) => {
         <div><label>${L("رقم حساب البنك (للقيد)", "Bank account (entry)")}</label><input data-c="bank_acct" class="ltr" value="${esc(c.bank_acct || "")}"></div>
         <div><label>${L("اسم البنك", "Bank name")}</label><input data-c="bank_name" value="${esc(c.bank_name || "")}"></div>
       </div></div>
-      <div class="grid">${c.groups.map((g, gi) => `<div class="card"><h2><input class="fld" data-g="${gi}" data-k="name" value="${esc(g.name)}" style="font-weight:800;width:140px"> <span class="note">${L("نسبة الفرع %", "Rate %")}</span><input class="fld ltr" data-g="${gi}" data-k="rate" value="${esc(g.rate)}" style="width:64px"><button class="btn xs red" data-xg="${gi}">✕</button></h2>
+      <div class="grid">${c.groups.map((g, gi) => `<div class="card"><h2><select class="fld" data-g="${gi}" data-k="code" style="font-weight:800;width:170px">${brOpts(g.code)}</select> <span class="note">${L("نسبة الفرع %", "Rate %")}</span><input class="fld ltr" data-g="${gi}" data-k="rate" value="${esc(g.rate)}" style="width:64px"><button class="btn xs red" data-xg="${gi}">✕</button></h2>
         <div class="tw"><table class="lines" style="width:100%"><thead><tr><th>${L("المستفيد", "Beneficiary")}</th><th>%</th><th>${L("رقم الحساب", "Account")}</th><th></th></tr></thead><tbody>${g.ben.map((b, bi) => `<tr><td><input style="width:100%;min-width:110px" data-g="${gi}" data-b="${bi}" data-k="name" value="${esc(b.name)}"></td><td><input class="ltr" style="width:52px" data-g="${gi}" data-b="${bi}" data-k="pct" value="${esc(b.pct)}"></td><td><input class="ltr" style="width:118px" data-g="${gi}" data-b="${bi}" data-k="acct" value="${esc(b.acct || "")}"></td><td><button class="btn xs red" data-xb="${gi}.${bi}">✕</button></td></tr>`).join("")}</tbody></table></div>
         <div class="row mt"><button class="btn xs ghost" data-ab="${gi}">➕ ${L("مستفيد", "Beneficiary")}</button><span class="sp"></span><span class="note">${L("المجموع", "Sum")}: ${fmtM(g.ben.reduce((a, b) => a + num(b.pct), 0), 3)}% ${g.ben.reduce((a, b) => a + num(b.pct), 0) < 100 ? `(${L("الباقي غير موزع", "rest unallocated")})` : ""}</span></div></div>`).join("")}
         <div class="card" style="display:flex;align-items:center;justify-content:center"><button class="btn green" id="csAg">➕ ${L("إضافة فرع", "Add branch")}</button></div></div>
@@ -310,13 +415,13 @@ VIEW_FN["comm/setup"] = (m) => {
     const NUMK = ["vat", "limit", "baseline", "rate", "pct"];
     const val = (k, v) => NUMK.includes(k) ? num(v) : v;
     $$("[data-c]", m).forEach(x => x.onchange = () => c[x.dataset.c] = val(x.dataset.c, x.value));
-    $$("[data-g]", m).forEach(x => x.onchange = () => { const g = c.groups[+x.dataset.g]; if (x.dataset.b != null) g.ben[+x.dataset.b][x.dataset.k] = val(x.dataset.k, x.value); else g[x.dataset.k] = val(x.dataset.k, x.value); if (x.dataset.k === "pct") draw(); });
+    $$("[data-g]", m).forEach(x => x.onchange = () => { const g = c.groups[+x.dataset.g]; if (x.dataset.k === "code") { if (c.groups.some(y => y !== g && String(y.code) === x.value)) { toast(L("الفرع موجود بالفعل", "Branch already added")); draw(); return; } g.code = x.value; g.name = brNameOf(x.value); commNorm(c); draw(); return; } if (x.dataset.b != null) g.ben[+x.dataset.b][x.dataset.k] = val(x.dataset.k, x.value); else g[x.dataset.k] = val(x.dataset.k, x.value); if (x.dataset.k === "pct") draw(); });
     $$("[data-x]", m).forEach(x => x.onchange = () => c.glob[+x.dataset.x][x.dataset.k] = val(x.dataset.k, x.value));
     $$("[data-xg]", m).forEach(x => x.onclick = async () => { if (await ask(L("حذف الفرع من العمولة؟", "Remove branch?"))) { c.groups.splice(+x.dataset.xg, 1); draw(); } });
     $$("[data-xb]", m).forEach(x => x.onclick = () => { const [gi, bi] = x.dataset.xb.split(".").map(Number); c.groups[gi].ben.splice(bi, 1); draw(); });
     $$("[data-ab]", m).forEach(x => x.onclick = () => { c.groups[+x.dataset.ab].ben.push({ name: "", pct: 0, acct: "" }); draw(); });
     $$("[data-xx]", m).forEach(x => x.onclick = () => { c.glob.splice(+x.dataset.xx, 1); draw(); });
-    $("csAg").onclick = () => { c.groups.push({ id: uid(), name: L("فرع جديد", "New branch"), rate: 1, ben: [] }); draw(); };
+    $("csAg").onclick = () => { const used = new Set(c.groups.map(g => String(g.code))), nx = brList().find(x => !used.has(x[0])) || ["", ""]; c.groups.push({ id: uid(), code: nx[0], name: nx[1], rate: 1, ben: [] }); commNorm(c); draw(); };
     $("csAx").onclick = () => { c.glob.push({ name: "", kind: "total", pct: 0, acct: "" }); draw(); };
     $("csSv").onclick = async () => {
       c.groups.forEach(g => g.ben = g.ben.filter(b => String(b.name).trim())); c.glob = c.glob.filter(x => String(x.name).trim());

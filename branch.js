@@ -17,7 +17,7 @@ const DELIV = () => [["branch", L("التسليم في المصنع / الفرع
 const isBrMgr = () => isAdmin() || can("b.manage");
 const seeAllBr = () => isAdmin() || can("b.all") || can("b.manage");
 const myBrCodes = () => seeAllBr() ? Store.list("branches").map(b => String(b.code)) : (me.perms || []).filter(p => p.startsWith("br:")).map(p => p.slice(3));
-const myBranches = () => { const c = new Set(myBrCodes()); return Store.list("branches").filter(b => c.has(String(b.code)) && b.active !== false).sort((a, b) => String(a.code).localeCompare(String(b.code))); };
+const myBranches = () => { const c = new Set(myBrCodes()); return Store.list("branches").filter(b => c.has(String(b.code)) && b.active !== false).sort((a, b) => brCmp(a.code, b.code)); };
 const canSeeBr = r => seeAllBr() || myBrCodes().includes(String(r.branch));
 const brName = code => (Store.get("branches", code) || {}).name || code;
 const visibleBR = () => Store.list("breq").filter(canSeeBr);
@@ -39,7 +39,9 @@ function branchBadges() {
   if (!me || !can("v.branch")) return;
   const R = visibleBR();
   const mine = isBrMgr() ? R.filter(r => r.status === "sent") : R.filter(r => r.status === "shipped" || (r.status === "draft" && r.returned));
-  const b = $$('nav.tabs button[data-v="branch"] .badge')[0]; if (b) { b.textContent = mine.length || ""; b.classList.toggle("ring", mine.length > 0); }
+  const pl = typeof plUnseen === "function" && plUnseen() ? 1 : 0, n = mine.length + pl;
+  const b = $$('nav.tabs button[data-v="branch"] .badge')[0]; if (b) { b.textContent = n || ""; b.classList.toggle("ring", n > 0); }
+  if (pl && !branchBadges.plTold) { branchBadges.plTold = true; setTimeout(() => toast(`💲 ${L("صدرت قائمة أسعار جديدة — افتح «قائمة الأسعار»", "A new price list was published")}`, 6000), 1200); }
   const keys = mine.map(r => r.id + ":" + r.status), seen = branchBadges.seen;
   if (seen && keys.some(k => !seen.has(k))) toast(isBrMgr() ? `🏬 ${L("طلب تحويل جديد من فرع بانتظار الاعتماد", "New branch request awaiting approval")}` : `🚚 ${L("تحديث على طلبات فرعك", "Update on your branch requests")}`, 5000);
   branchBadges.seen = new Set(keys);
@@ -295,7 +297,7 @@ VIEW_FN["branch/rep"] = (m) => {
   const byB = new Map();
   R.forEach(r => { const k = String(r.branch); const x = byB.get(k) || { branch: k, bname: r.branch_name || brName(k), n: 0, sent: 0, appr: 0, ship: 0, rej: 0, qty: 0, approved: 0, shipped: 0, kg: 0, kg_sh: 0 }; x.n++; if (r.status === "sent") x.sent++; if (r.status === "approved") x.appr++; if (["shipped", "received"].includes(r.status)) x.ship++; if (r.status === "rejected") x.rej++; byB.set(k, x); });
   L2.forEach(l => { const x = byB.get(String(l.branch)); x.qty += l.qty; x.approved += l.approved; x.shipped += l.shipped; x.kg += l.kg; x.kg_sh += l.kg_sh; });
-  const b1 = [...byB.values()].sort((a, b) => b.kg - a.kg).map(x => ({ ...x, remain: Math.max(0, x.approved - x.shipped) }));
+  const b1 = [...byB.values()].sort((a, b) => brCmp(a.branch, b.branch)).map(x => ({ ...x, remain: Math.max(0, x.approved - x.shipped) }));
   const c1 = [{ k: "branch", t: L("كود الفرع", "Code") }, { k: "bname", t: L("الفرع", "Branch") }, { k: "n", t: L("الطلبات", "Requests"), n: 1, d: 0, sum: 1 }, { k: "sent", t: L("بانتظار الاعتماد", "Awaiting"), n: 1, d: 0, sum: 1 }, { k: "appr", t: L("معتمد", "Approved"), n: 1, d: 0, sum: 1 }, { k: "ship", t: L("مشحون", "Shipped"), n: 1, d: 0, sum: 1 }, { k: "rej", t: L("مرفوض", "Rejected"), n: 1, d: 0, sum: 1 }, { k: "qty", t: L("الكمية المطلوبة", "Qty requested"), n: 1, d: 0, sum: 1 }, { k: "approved", t: L("الكمية المعتمدة", "Qty approved"), n: 1, d: 0, sum: 1 }, { k: "shipped", t: L("الكمية المشحونة", "Qty shipped"), n: 1, d: 0, sum: 1 }, { k: "remain", t: L("معتمد لم يُشحن", "Approved not shipped"), n: 1, d: 0, sum: 1 }, { k: "kg", t: L("المطلوب كجم", "Requested kg"), n: 1, d: 0, sum: 1 }];
   mountTable($("brp1"), c1, b1, { total: 1, empty: L("لا توجد طلبات في هذه الفترة", "No requests in this period") });
   // حسب الصنف
@@ -325,14 +327,15 @@ VIEW_FN["branch/rep"] = (m) => {
 /* ============================ الفروع ============================ */
 VIEW_FN["branch/setup"] = (m) => {
   if (!isBrMgr()) { m.innerHTML = `<div class="card empty">${L("غير مسموح", "Not allowed")}</div>`; return; }
-  const B = Store.list("branches").sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  const B = branchesSorted();
   const users = code => DB.users.filter(u => (u.perms || []).includes("br:" + code)).map(u => u.full_name || u.email).join("، ");
-  m.innerHTML = `<div class="card"><h2>🏬 ${L("الفروع", "Branches")} <span class="act"><button class="btn sm green" id="bsNew">➕ ${L("فرع جديد", "New branch")}</button>${exportBar("bss")}</span></h2>
+  m.innerHTML = `<div class="card"><h2>🏬 ${L("الفروع", "Branches")} <span class="act">${BR_DEFAULT.some(x => !Store.get("branches", x[0])) ? `<button class="btn sm" id="bsDef">📋 ${L("تحميل قائمة الفروع الرسمية (17 فرع)", "Load official branch list (17)")}</button>` : ""}<button class="btn sm green" id="bsNew">➕ ${L("فرع جديد", "New branch")}</button>${exportBar("bss")}</span></h2>
     <p class="note">${L("كود الفرع هو «كود العميل» في نموذج طلب الشراء. لربط مستخدم بفرعه: الإدارة ← المستخدمون ← تعديل ← «الفروع المسئول عنها» (واضغط «قالب مستخدم فرع» لتحديد صلاحياته تلقائياً).", "The branch code is the customer code on the order form. Link users under Admin → Users → Branches in charge.")}</p><div id="bsL"></div></div>`;
   const cols = [{ k: "code", t: L("كود الفرع / العميل", "Code"), f: r => `<code>${esc(r.code)}</code>` }, { k: "name", t: L("اسم الفرع", "Name") }, { k: "region", t: L("المنطقة", "Region") }, { k: "phone", t: L("الجوال", "Phone") }, { k: "address", t: L("عنوان المراسلة", "Address") }, { k: "delivery", t: L("عنوان التسليم", "Delivery address") }, { k: "users", t: L("المستخدمون", "Users") }, { k: "st", t: L("الحالة", "Status"), f: r => r.active === false ? `<span class="tag red">${L("موقوف", "Inactive")}</span>` : "✓" }];
   const rows = B.map(b => ({ ...b, users: users(b.code), st: b.active === false ? L("موقوف", "Inactive") : L("نشط", "Active") }));
   mountTable($("bsL"), cols, rows, { click: r => editBranch(r.code), empty: L("لا توجد فروع — أضف أول فرع", "No branches yet") });
   $("bsNew").onclick = () => editBranch(null);
+  if ($("bsDef")) $("bsDef").onclick = async () => { const add = BR_DEFAULT.filter(x => !Store.get("branches", x[0])).map(x => ({ id: x[0], code: x[0], name: x[1], active: true })); await Store.putMany("branches", add); await Store.log("create", "branches", "", `${add.length} ${L("فرع", "branches")}`); toast(`✓ ${add.length} ${L("فرع", "branches")}`); route(true); };
   wireExport(m, "bss", () => ({ title: L("الفروع", "Branches"), file: "Branches", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
 function editBranch(code) {
