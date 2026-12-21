@@ -6,7 +6,7 @@
    جداول: branches {id=code, code, name, region, address, phone, delivery, rep, active}
            breq {id=no, no, branch, branch_name, date, status, pay, deliv, address, phone, deliv_addr, notes, lines[], history[]}
    ===================================================================== */
-const BR_ST = () => [["draft", L("مسودة", "Draft"), "📝"], ["sent", L("مرسل للإدارة", "Sent to management"), "📨"], ["approved", L("معتمد", "Approved"), "✅"], ["shipped", L("تم الشحن", "Shipped"), "🚚"], ["received", L("تم الاستلام", "Received"), "📦"], ["rejected", L("مرفوض", "Rejected"), "⛔"], ["cancelled", L("ملغي", "Cancelled"), "✖️"]];
+const BR_ST = () => [["draft", L("مسودة", "Draft"), "📝"], ["sent", L("معتمد من مسئول الفرع", "Approved by branch manager"), "📨"], ["frecv", L("استلمه المصنع", "Received by factory"), "🏭"], ["approved", L("معتمد من مدير المبيعات", "Approved by sales manager"), "✅"], ["shipped", L("تم الشحن", "Shipped"), "🚚"], ["received", L("تم الاستلام", "Received"), "📦"], ["rejected", L("مرفوض", "Rejected"), "⛔"], ["cancelled", L("ملغي", "Cancelled"), "✖️"]];
 const brStName = s => (BR_ST().find(x => x[0] === s) || [s, s])[1];
 const brStTag = s => { const x = BR_ST().find(y => y[0] === s) || [s, s, ""]; return `<span class="tag br-${esc(s)}">${x[2]} ${esc(x[1])}</span>`; };
 const BR_UNITS = () => [["pack", L("عبوة", "Pack")], ["carton", L("كرتون", "Carton")], ["bag", L("كيس", "Bag")], ["kg", L("كجم", "kg")], ["l", L("لتر", "Liter")], ["t", L("طن", "Tonne")]];
@@ -15,7 +15,10 @@ const PAY = () => [["cash", L("نقداً", "Cash")], ["credit", L("آجل", "Cr
 const DELIV = () => [["branch", L("التسليم في المصنع / الفرع", "Delivery at factory / branch")], ["site", L("التسليم في موقع العميل", "Delivery at customer site")]];
 
 const isBrMgr = () => isAdmin() || can("b.manage");
-const seeAllBr = () => isAdmin() || can("b.all") || can("b.manage");
+const seeAllBr = () => isAdmin() || can("b.all") || can("b.manage") || can("b.frecv") || can("b.sm") || can("b.ship");
+// مراحل الاعتماد: مسئول الفرع ← استلام المصنع ← مدير المبيعات ← الشحن ← استلام الفرع
+const canFrecv = () => isBrMgr() || can("b.frecv"), canSM = () => isBrMgr() || can("b.sm"), canShip = () => isBrMgr() || can("b.ship");
+const brNeedsMe = r => (r.status === "sent" && canFrecv()) || (r.status === "frecv" && canSM()) || (r.status === "approved" && canShip());
 const myBrCodes = () => seeAllBr() ? Store.list("branches").map(b => String(b.code)) : (me.perms || []).filter(p => p.startsWith("br:")).map(p => p.slice(3));
 const myBranches = () => { const c = new Set(myBrCodes()); return Store.list("branches").filter(b => c.has(String(b.code)) && b.active !== false).sort((a, b) => brCmp(a.code, b.code)); };
 const canSeeBr = r => seeAllBr() || myBrCodes().includes(String(r.branch));
@@ -41,12 +44,12 @@ function branchBadges() {
   const bp = $$('nav.tabs button[data-v="plist"] .badge')[0]; if (bp) { bp.textContent = pl ? "●" : ""; bp.classList.toggle("ring", pl > 0); }
   if (!can("v.branch")) return;
   const R = visibleBR();
-  const mine = isBrMgr() ? R.filter(r => r.status === "sent") : R.filter(r => r.status === "shipped" || (r.status === "draft" && r.returned));
+  const mine = R.filter(r => brNeedsMe(r) || (r.status === "shipped" && (me.perms || []).includes("br:" + r.branch)) || (r.status === "draft" && r.returned && (me.perms || []).includes("br:" + r.branch)));
   const n = mine.length;
   const b = $$('nav.tabs button[data-v="branch"] .badge')[0]; if (b) { b.textContent = n || ""; b.classList.toggle("ring", n > 0); }
   if (pl && !branchBadges.plTold) { branchBadges.plTold = true; setTimeout(() => toast(`💲 ${L("صدرت قائمة أسعار جديدة — افتح «قائمة الأسعار»", "A new price list was published")}`, 6000), 1200); }
   const keys = mine.map(r => r.id + ":" + r.status), seen = branchBadges.seen;
-  if (seen && keys.some(k => !seen.has(k))) toast(isBrMgr() ? `🏬 ${L("طلب تحويل جديد من فرع بانتظار الاعتماد", "New branch request awaiting approval")}` : `🚚 ${L("تحديث على طلبات فرعك", "Update on your branch requests")}`, 5000);
+  if (seen && keys.some(k => !seen.has(k))) toast(mine.some(brNeedsMe) ? `🏬 ${L("طلب تحويل فرع بانتظار إجرائك", "A branch request awaits your action")}` : `🚚 ${L("تحديث على طلبات فرعك — أكّد الاستلام عند وصول الشحنة", "Update on your branch requests")}`, 5000);
   branchBadges.seen = new Set(keys);
 }
 
@@ -55,10 +58,10 @@ const BF = { st: "open", q: "", br: "", from: "", to: "" };
 VIEW_FN["branch/list"] = (m) => {
   const R = visibleBR(), brs = myBranches();
   const isOpen = r => !["received", "rejected", "cancelled"].includes(r.status);
-  const wait = r => isBrMgr() ? r.status === "sent" : r.status === "shipped";
-  const chips = [["open", L("المفتوحة", "Open")], ["wait", "🔔 " + (isBrMgr() ? L("بانتظار اعتمادي", "Awaiting me") : L("بانتظار تأكيد الاستلام", "Awaiting receipt"))], ["all", L("الكل", "All")], ...BR_ST().map(s => [s[0], s[2] + " " + s[1]])];
+  const wait = r => brNeedsMe(r) || (r.status === "shipped" && (me.perms || []).includes("br:" + r.branch));
+  const chips = [["open", L("المفتوحة", "Open")], ["wait", "🔔 " + L("بانتظار إجرائي", "Awaiting my action")], ["all", L("الكل", "All")], ...BR_ST().map(s => [s[0], s[2] + " " + s[1]])];
   const cnt = k => k === "all" ? R.length : k === "open" ? R.filter(isOpen).length : k === "wait" ? R.filter(wait).length : R.filter(r => r.status === k).length;
-  m.innerHTML = `<div class="card"><h2>🏬 ${L("طلبات التحويل من الفروع", "Branch transfer requests")} <span class="act">${can("b.request") || isBrMgr() ? `<button class="btn sm green" onclick="BRQ=null;go('branch','new')">➕ ${L("طلب جديد", "New request")}</button>` : ""}${exportBar("brl")}</span></h2>
+  m.innerHTML = brActionBar() + `<div class="card"><h2>🏬 ${L("طلبات التحويل من الفروع", "Branch transfer requests")} <span class="act">${can("b.request") || isBrMgr() ? `<button class="btn sm green" onclick="BRQ=null;go('branch','new')">➕ ${L("طلب جديد", "New request")}</button>` : ""}${exportBar("brl")}</span></h2>
     ${!brs.length ? `<div class="sum warn">⚠ ${isBrMgr() ? L("لم تُضف أي فروع بعد — أضفها من «الفروع»", "No branches yet — add them under Branches") : L("لم يُحدد لك فرع بعد — اطلب من المدير ربط حسابك بفرعك", "No branch assigned to you yet — ask the admin")}</div>` : ""}
     <div class="chips" id="bfCh">${chips.map(c => `<button class="chip ${BF.st === c[0] ? "on" : ""}" data-st="${c[0]}">${esc(c[1])}<span class="n">${cnt(c[0])}</span></button>`).join("")}</div>
     <div class="toolbar mt"><input type="search" class="grow" id="bfQ" placeholder="${L("بحث برقم الطلب أو الصنف أو الفرع…", "Search by no, item or branch…")}" value="${esc(BF.q)}">
@@ -73,6 +76,8 @@ VIEW_FN["branch/list"] = (m) => {
       .sort((a, b) => String(b.no).localeCompare(String(a.no)))
       .map(r => ({ ...r, bname: r.branch_name || brName(r.branch), n: (r.lines || []).length, items: (r.lines || []).slice(0, 3).map(l => l.item).join("، ") + ((r.lines || []).length > 3 ? "…" : ""), q: brTot(r), qs: brTot(r, "shipped"), by: r.created_by_name || "", stN: brStName(r.status) }));
     mountTable($("bfL"), cols, rows, { click: r => showBR(r.id), total: 1, empty: L("لا توجد طلبات", "No requests") });
+    $$("[data-brrecv]", m).forEach(x => x.onclick = () => { const r = Store.get("breq", x.dataset.brrecv); if (r) brRecvDlg(r); });
+    $$("[data-bropen]", m).forEach(x => x.onclick = () => showBR(x.dataset.bropen));
   };
   draw();
   $$("#bfCh .chip").forEach(c => c.onclick = () => { BF.st = c.dataset.st; route(true); });
@@ -115,7 +120,7 @@ VIEW_FN["branch/new"] = (m) => {
         <button class="btn ghost" onclick="BRQ=null;go('branch','list')">${L("إلغاء", "Cancel")}</button>
         ${can("x.export") ? `<button class="btn ghost" id="bqPr">🖨️ ${L("طباعة قبل الحفظ", "Print before saving")}</button>` : ""}
         <button class="btn" id="bqSv">💾 ${L("حفظ كمسودة", "Save draft")}</button>
-        <button class="btn green" id="bqSend">📨 ${L("حفظ وإرسال للإدارة", "Save & send to management")}</button></div></div>`;
+        <button class="btn green" id="bqSend">📨 ${L("اعتماد مسئول الفرع وإرسال للمصنع", "Approve & send to factory")}</button></div></div>`;
   const syncHead = () => { Object.assign(r, { branch: $("bqB").value, date: $("bqD").value || today(), deliv: $("bqV").value, address: $("bqA").value.trim(), phone: $("bqT").value.trim(), deliv_addr: $("bqDA").value.trim(), notes: $("bqN").value.trim() }); };
   $("bqB").onchange = () => { const b = Store.get("branches", $("bqB").value); if (b) { $("bqA").value = b.address || ""; $("bqT").value = b.phone || ""; $("bqDA").value = b.delivery || ""; } syncHead(); };
   ["bqD", "bqV", "bqA", "bqT", "bqDA", "bqN"].forEach(id => $(id).onchange = syncHead);
@@ -150,9 +155,9 @@ VIEW_FN["branch/new"] = (m) => {
     r.lines = r.lines.filter(l => num(l.qty) > 0);
     if (!r.lines.length) { drawL(); return toast(L("أدخل كمية لصنف واحد على الأقل", "Enter a quantity for at least one item")); }
     const isNew = !r.id;
-    if (isNew) { const yr = r.date.slice(0, 4), n = await Store.next("breq-" + yr), no = `BR-${yr}-${pad(n, 4)}`; Object.assign(r, { id: no, no, created_by: me.email, created_by_name: me.full_name, created_at: nowIso(), history: [{ st: "draft", at: nowIso(), by: me.full_name }] }); }
+    if (isNew) { const yr = r.date.slice(0, 4), n = await Store.next(`breq-${r.branch}-${yr}`), no = `${r.branch}-${yr}-${pad(n, 4)}`; Object.assign(r, { id: no, no, created_by: me.email, created_by_name: me.full_name, created_at: nowIso(), history: [{ st: "draft", at: nowIso(), by: me.full_name }] }); }
     r.branch_name = brName(r.branch);
-    if (send && r.status === "draft") { r.status = "sent"; r.sent_at = nowIso(); delete r.returned; r.history = [...(r.history || []), { st: "sent", at: nowIso(), by: me.full_name }]; }
+    if (send && r.status === "draft") { r.status = "sent"; r.sent_at = nowIso(); r.sent_by = me.full_name; r.sent_email = me.email; delete r.returned; r.history = [...(r.history || []), { st: "sent", at: nowIso(), by: me.full_name }]; }
     await Store.put("breq", r);
     await Store.log(isNew ? "create" : "update", "breq", r.no, `${r.branch} • ${r.lines.length} ${L("صنف", "items")} • ${brStName(r.status)}`);
     toast(`✓ ${r.no} — ${brStName(r.status)}`); const id = r.id; BRQ = null; go("branch", "list"); setTimeout(() => showBR(id), 200);
@@ -166,10 +171,10 @@ function brDocHtml(r) {
   const s = S(), b = Store.get("branches", r.branch) || {};
   const box = (on, t) => `<span style="display:inline-flex;align-items:center;gap:5px;margin-inline-end:16px"><span style="display:inline-block;width:13px;height:13px;border:1.5px solid #10355f;text-align:center;line-height:12px;font-size:11px;font-weight:800">${on ? "✓" : ""}</span>${esc(t)}</span>`;
   const showShip = ["shipped", "received"].includes(r.status), showAp = r.status !== "draft" && r.status !== "sent" && (r.lines || []).some(l => l.approved != null);
-  const anyPrice = false; // التحويل للفروع بدون سعر أو سداد
-  const rows = (r.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td style="direction:ltr">${esc(l.item)}${l.add_code ? `<br><small style="color:#1a6f95">${esc(l.add_code)}</small>` : ""}</td><td style="direction:ltr;text-align:start">${esc(l.name)}</td><td>${esc(brUnitName(l.unit))}${["carton", "bag"].includes(l.unit) && num(l.per_unit) > 1 ? ` (${fmt(l.per_unit)})` : ""}</td><td style="direction:ltr;text-align:end;font-weight:800">${fmt(l.qty, 2)}</td>${showAp ? `<td style="direction:ltr;text-align:end">${fmt(l.approved ?? l.qty, 2)}</td>` : ""}${showShip ? `<td style="direction:ltr;text-align:end">${fmt(l.shipped || 0, 2)}</td>` : ""}${anyPrice ? `<td style="direction:ltr;text-align:end">${num(l.price) ? fmt(l.price, 2) : ""}</td>` : ""}<td>${esc(l.note || l.pack || "")}</td></tr>`).join("");
+  const anyPrice = false, showRc = r.status === "received" && (r.lines || []).some(l => l.received != null); // التحويل للفروع بدون سعر أو سداد
+  const rows = (r.lines || []).map((l, i) => `<tr><td>${i + 1}</td><td style="direction:ltr">${esc(l.item)}${l.add_code ? `<br><small style="color:#1a6f95">${esc(l.add_code)}</small>` : ""}</td><td style="direction:ltr;text-align:start">${esc(l.name)}</td><td>${esc(brUnitName(l.unit))}${["carton", "bag"].includes(l.unit) && num(l.per_unit) > 1 ? ` (${fmt(l.per_unit)})` : ""}</td><td style="direction:ltr;text-align:end;font-weight:800">${fmt(l.qty, 2)}</td>${showAp ? `<td style="direction:ltr;text-align:end">${fmt(l.approved ?? l.qty, 2)}</td>` : ""}${showShip ? `<td style="direction:ltr;text-align:end">${fmt(l.shipped || 0, 2)}</td>` : ""}${showRc ? `<td style="direction:ltr;text-align:end">${fmt(l.received ?? l.shipped ?? 0, 2)}</td>` : ""}${anyPrice ? `<td style="direction:ltr;text-align:end">${num(l.price) ? fmt(l.price, 2) : ""}</td>` : ""}<td>${esc(l.note || l.pack || "")}</td></tr>`).join("");
   const empty = Math.max(0, 10 - (r.lines || []).length);
-  const cols = 6 + (showAp ? 1 : 0) + (showShip ? 1 : 0) + (anyPrice ? 1 : 0);
+  const cols = 6 + (showAp ? 1 : 0) + (showShip ? 1 : 0) + (showRc ? 1 : 0) + (anyPrice ? 1 : 0);
   return docHtml(L("طلب تحويل فرع", "Branch transfer request"), `
     <div class="kv">
       <div><b>${L("كود الفرع", "Branch code")}</b><b style="font-size:15px;color:#1a6f95">${esc(r.branch)}</b></div><div><b>${L("اسم الفرع", "Branch name")}</b>${esc(r.branch_name || b.name || "")}</div><div><b>${L("التاريخ", "Date")}</b>${esc(r.date)}</div>
@@ -177,15 +182,16 @@ function brDocHtml(r) {
       <div><b>${L("الحالة", "Status")}</b>${esc(brStName(r.status))}</div>${r.ship_no ? `<div><b>${L("رقم مستند الشحن", "Shipping doc")}</b>${esc(r.ship_no)}</div>` : ""}${r.ship_date ? `<div><b>${L("تاريخ الشحن", "Ship date")}</b>${esc(r.ship_date)}</div>` : ""}
     </div>
     <h3>${L("نرجو تحويل الكميات التالية من المصنع إلى الفرع", "Please transfer the following quantities from the factory to the branch")}</h3>
-    <table><thead><tr><th>${L("م", "#")}</th><th>${L("كود الصنف", "Item code")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("الكمية", "Qty")}</th>${showAp ? `<th>${L("المعتمد", "Approved")}</th>` : ""}${showShip ? `<th>${L("المشحون", "Shipped")}</th>` : ""}${anyPrice ? `<th>${L("سعر الوحدة", "Unit price")}</th>` : ""}<th>${L("التغليف / ملاحظات", "Packing / notes")}</th></tr></thead>
+    <table><thead><tr><th>${L("م", "#")}</th><th>${L("كود الصنف", "Item code")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("الكمية", "Qty")}</th>${showAp ? `<th>${L("المعتمد", "Approved")}</th>` : ""}${showShip ? `<th>${L("المشحون", "Shipped")}</th>` : ""}${showRc ? `<th>${L("المستلم", "Received")}</th>` : ""}${anyPrice ? `<th>${L("سعر الوحدة", "Unit price")}</th>` : ""}<th>${L("التغليف / ملاحظات", "Packing / notes")}</th></tr></thead>
     <tbody>${rows}${Array.from({ length: empty }, (_, i) => `<tr><td>${(r.lines || []).length + i + 1}</td>${"<td>&nbsp;</td>".repeat(cols - 1)}</tr>`).join("")}</tbody></table>
     <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-top:12px;font-size:12px;border:1px solid #cfdcdc;padding:8px 10px;border-radius:6px">
       <div><b style="color:#56707f">${L("نوع الطلب", "Type")}:</b> ${box(true, L("تحويل مخزني للفرع (بدون سداد)", "Stock transfer to branch (no payment)"))}</div>
       <div>${box(r.deliv === "branch", L("التسليم في المصنع / الفرع", "At factory / branch"))}${box(r.deliv === "site", L("التسليم في موقع العميل", "At customer site"))}</div>
     </div>
     ${r.notes ? `<h3>${L("ملاحظات", "Notes")}</h3><div style="font-size:12px">${esc(r.notes)}</div>` : ""}
+    ${r.recv_note ? `<div style="font-size:12px;margin-top:6px"><b>${L("ملاحظة الاستلام", "Receipt note")}:</b> ${esc(r.recv_note)}</div>` : ""}
     ${r.reject_reason ? `<div style="font-size:12px;color:#a3402f;margin-top:6px"><b>${L("سبب الرفض", "Rejection reason")}:</b> ${esc(r.reject_reason)}</div>` : ""}
-    <div class="sig">${sigCell(L("اعتماد مندوب الفرع", "Branch representative"), r.created_by_name || "", r.created_by)}${r.approved_by ? sigCell(L("اعتماد المدير العام", "General manager"), r.approved_by, r.approved_email || emailByName(r.approved_by)) : `<div>${L("اعتماد المدير العام", "General manager")}<br>&nbsp;</div>`}${r.shipped_by ? sigCell(L("الشحن / المخزن", "Shipping / store"), r.shipped_by, emailByName(r.shipped_by)) : `<div>${L("الشحن / المخزن", "Shipping / store")}<br>&nbsp;</div>`}${r.received_by ? sigCell(L("استلام الفرع", "Branch receipt"), r.received_by, emailByName(r.received_by)) : `<div>${L("استلام الفرع", "Branch receipt")}<br>&nbsp;</div>`}</div>`, { no: r.no, sub: r.date });
+    <div class="sig br-sig">${[[L("اعتماد مسئول الفرع", "Branch manager"), r.sent_by || (r.status !== "draft" ? r.created_by_name : ""), r.sent_email || r.created_by], [L("استلام المصنع للطلب", "Factory receipt"), r.frecv_by, r.frecv_email], [L("اعتماد مدير المبيعات", "Sales manager"), r.approved_by, r.approved_email], [L("الشحن", "Shipping"), r.shipped_by, r.shipped_email], [L("استلام الفرع", "Branch receipt"), r.received_by, r.received_email]].map(([t, nm, em]) => nm ? sigCell(t, nm, em || emailByName(nm)) : `<div>${esc(t)}<br>&nbsp;</div>`).join("")}</div>`, { no: r.no, sub: r.date });
 }
 
 /* ============================ عرض الطلب وإجراءاته ============================ */
@@ -193,11 +199,12 @@ function showBR(id) {
   const r = Store.get("breq", id); if (!r || !canSeeBr(r)) return toast(L("الطلب غير موجود", "Request not found"));
   const own = can("b.request") && isOwnBr(r), mgr = isBrMgr();
   const acts = [];
-  if (r.status === "draft" && (own || mgr)) acts.push(`<button class="btn ghost sm" data-a="edit">✏️ ${L("تعديل", "Edit")}</button><button class="btn green sm" data-a="send">📨 ${L("إرسال للإدارة", "Send")}</button>`);
-  if (r.status === "sent" && mgr) acts.push(`<button class="btn green sm" data-a="approve">✅ ${L("اعتماد", "Approve")}</button><button class="btn ghost sm" data-a="return">↩️ ${L("إرجاع للفرع للتعديل", "Return to branch")}</button><button class="btn red sm" data-a="reject">⛔ ${L("رفض", "Reject")}</button>`);
-  if (r.status === "approved" && mgr) acts.push(`<button class="btn green sm" data-a="ship">🚚 ${L("تسجيل الشحن", "Record shipment")}</button>`);
-  if (r.status === "shipped" && (own || mgr)) acts.push(`<button class="btn green sm" data-a="recv">📦 ${L("تأكيد الاستلام", "Confirm receipt")}</button>`);
-  if (["draft", "sent"].includes(r.status) && (own || mgr)) acts.push(`<button class="btn red sm" data-a="cancel">✖️ ${L("إلغاء الطلب", "Cancel")}</button>`);
+  if (r.status === "draft" && (own || mgr)) acts.push(`<button class="btn ghost sm" data-a="edit">✏️ ${L("تعديل", "Edit")}</button><button class="btn green sm" data-a="send">📨 ${L("اعتماد مسئول الفرع وإرسال", "Approve & send")}</button>`);
+  if (r.status === "sent" && canFrecv()) acts.push(`<button class="btn green sm" data-a="frecv">🏭 ${L("استلام الطلب في المصنع", "Receive at factory")}</button><button class="btn ghost sm" data-a="return">↩️ ${L("إرجاع للفرع", "Return")}</button>`);
+  if (r.status === "frecv" && canSM()) acts.push(`<button class="btn green sm" data-a="approve">✅ ${L("اعتماد مدير المبيعات", "Sales manager approval")}</button><button class="btn ghost sm" data-a="return">↩️ ${L("إرجاع للفرع للتعديل", "Return to branch")}</button><button class="btn red sm" data-a="reject">⛔ ${L("رفض", "Reject")}</button>`);
+  if (r.status === "approved" && canShip()) acts.push(`<button class="btn green sm" data-a="ship">🚚 ${L("تسجيل الشحن", "Record shipment")}</button>`);
+  if (r.status === "shipped" && (own || mgr)) acts.push(`<button class="btn green sm" data-a="recv">📦 ${L("تأكيد استلام الفرع", "Confirm branch receipt")}</button>`);
+  if (["draft", "sent"].includes(r.status) && (own || mgr || canFrecv())) acts.push(`<button class="btn red sm" data-a="cancel">✖️ ${L("إلغاء الطلب", "Cancel")}</button>`);
   if (mgr && ["draft", "cancelled", "rejected"].includes(r.status) && isAdmin()) acts.push(`<button class="btn red sm" data-a="del">🗑️ ${L("حذف", "Delete")}</button>`);
   const b = openDlg(`🏬 ${r.no} — ${esc(r.branch)} ${esc(r.branch_name || brName(r.branch))}`, `<div class="row">${brStTag(r.status)} <span class="note">${esc(r.date)} • ${esc(r.created_by_name || "")} • ${esc((DELIV().find(x => x[0] === r.deliv) || ["", ""])[1])}</span><span class="sp"></span>${acts.join("")}
       ${can("x.export") ? `<button class="btn ghost sm" data-a="pdf">📕 PDF</button><button class="btn ghost sm" data-a="xlsx">📗 Excel</button><button class="btn ghost sm" data-a="print">🖨️</button>` : ""}${can("x.whatsapp") ? `<button class="btn wa sm" data-a="wa">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}</div>
@@ -217,12 +224,13 @@ function showBR(id) {
   $$("[data-a]", b).forEach(x => x.onclick = async () => {
     const a = x.dataset.a, n = { ...r, lines: (r.lines || []).map(l => ({ ...l })) };
     if (a === "edit") { closeDlg(); BRQ = brNewState(r.id); go("branch", "new"); }
-    else if (a === "send") { delete n.returned; n.sent_at = nowIso(); await upd(n, "sent"); }
+    else if (a === "send") { delete n.returned; Object.assign(n, { sent_at: nowIso(), sent_by: me.full_name, sent_email: me.email }); await upd(n, "sent"); }
+    else if (a === "frecv") { Object.assign(n, { frecv_by: me.full_name, frecv_email: me.email, frecv_at: nowIso() }); await upd(n, "frecv"); }
     else if (a === "approve") brQtyDlg(r, "approved");
     else if (a === "ship") brQtyDlg(r, "shipped");
     else if (a === "return") { const why = await askText(L("سبب الإرجاع للفرع:", "Reason:"), ""); if (why === null) return; n.returned = { reason: why, by: me.full_name, at: nowIso() }; await upd(n, "draft", "↩️ " + why); }
     else if (a === "reject") { const why = await askText(L("سبب الرفض:", "Rejection reason:"), ""); if (why === null) return; n.reject_reason = why; n.decided_by = me.full_name; await upd(n, "rejected", why); }
-    else if (a === "recv") { if (!await ask(L("تأكيد استلام الكميات المشحونة؟", "Confirm receipt?"))) return; n.received_by = me.full_name; n.received_at = nowIso(); await upd(n, "received"); }
+    else if (a === "recv") { closeDlg(); brRecvDlg(r); }
     else if (a === "cancel") { const why = await askText(L("سبب الإلغاء:", "Reason:"), ""); if (why === null) return; await upd(n, "cancelled", why); }
     else if (a === "del") { if (!await ask(L("حذف الطلب نهائياً؟", "Delete permanently?"))) return; await Store.del("breq", r.id); await Store.log("delete", "breq", r.no, r.branch); closeDlg(); route(true); }
     else if (a === "pdf") savePdf(withDoc(() => brDocHtml(r)), r.no);
@@ -248,6 +256,7 @@ function brQtyDlg(r, st) {
     const n = { ...r, lines, status: st, history: [...(r.history || []), { st, at: nowIso(), by: me.full_name, note }] };
     if (ship) Object.assign(n, { ship_no: $("bsNo").value.trim(), ship_date: $("bsD").value || today(), shipped_by: me.full_name, shipped_at: nowIso() });
     else Object.assign(n, { approved_by: me.full_name, approved_email: me.email, approved_at: nowIso() });
+    if (ship) n.shipped_email = me.email;
     await Store.put("breq", n); await Store.log("stage", "breq", r.no, `${brStName(r.status)} → ${brStName(st)} • ${fmt(lines.reduce((a, l) => a + num(l[k]), 0), 2)}`);
     closeDlg("dlg2"); closeDlg(); toast(`✓ ${r.no}: ${brStName(st)}`); route(true); setTimeout(() => showBR(r.id), 150);
   };
@@ -441,4 +450,30 @@ function brAccounts(pre) {
     closeDlg(); route(true);
     toast(L(`✓ تم إنشاء ${made} حساب وتحديث ${upd}`, `✓ ${made} created, ${upd} updated`) + (CLOUD ? " — " + L("يدخل كل مسئول من «أول دخول» بكلمة مرور جديدة", "each manager uses First sign-in") : ""), 7000);
   };
+}
+
+/* ---------- تأكيد استلام الفرع مباشرة من الموقع (الكمية المستلمة لكل صنف) ---------- */
+function brRecvDlg(r) {
+  const lines = (r.lines || []).map(l => ({ ...l, received: l.received ?? num(l.shipped || 0) }));
+  const b = openDlg(`📦 ${L("تأكيد استلام الفرع", "Confirm branch receipt")} — ${r.no}`, `
+    <p class="note">${L("راجع الكميات التي وصلت فعلاً للفرع. لو وصلت كاملة اضغط «تأكيد الاستلام» مباشرة.", "Check the quantities that actually arrived, then confirm.")}</p>
+    <div class="tw"><table class="lines"><thead><tr><th>${L("الصنف", "Item")}</th><th>${L("الوحدة", "Unit")}</th><th class="n">${L("المشحون", "Shipped")}</th><th>${L("المستلم", "Received")}</th></tr></thead>
+    <tbody>${lines.map((l, i) => `<tr><td><code>${esc(l.item)}</code> <small dir="ltr">${esc(l.name)}</small></td><td>${esc(brUnitName(l.unit))}</td><td class="n">${fmt(l.shipped || 0, 2)}</td><td><input class="q" inputmode="decimal" data-i="${i}" value="${esc(l.received)}" style="width:100px"></td></tr>`).join("")}</tbody></table></div>
+    <div class="form mt"><div class="full"><label>${L("ملاحظة الاستلام (نقص / تلف…)", "Receipt note (shortage / damage…)")}</label><input id="brcN"></div></div>
+    <div class="foot"><button class="btn ghost" onclick="closeDlg()">${L("إلغاء", "Cancel")}</button><button class="btn green" id="brcGo">📦 ${L("تأكيد الاستلام", "Confirm receipt")}</button></div>`, "mid");
+  $$("[data-i]", b).forEach(x => x.oninput = () => lines[+x.dataset.i].received = num(x.value));
+  $("brcGo").onclick = async () => {
+    const note = $("brcN").value.trim(), short = lines.some(l => num(l.received) < num(l.shipped || 0));
+    const n = { ...r, lines, status: "received", received_by: me.full_name, received_email: me.email, received_at: nowIso(), recv_note: note, history: [...(r.history || []), { st: "received", at: nowIso(), by: me.full_name, note: (short ? "⚠ " + L("استلام ناقص", "short receipt") + " " : "") + note }] };
+    await Store.put("breq", n); await Store.log("stage", "breq", r.no, `${brStName(r.status)} → ${brStName("received")}${short ? " • " + L("ناقص", "short") : ""}`);
+    closeDlg(); toast(`✓ ${r.no}: ${brStName("received")}`); route(true);
+  };
+}
+// شريط في أعلى قائمة الطلبات: ما ينتظر إجرائي (شحنات تحتاج تأكيد استلام، أو مرحلة اعتماد)
+function brActionBar() {
+  const R = visibleBR();
+  const recv = R.filter(r => r.status === "shipped" && ((me.perms || []).includes("br:" + r.branch) || isBrMgr()) && can("b.request"));
+  const mine = R.filter(brNeedsMe);
+  if (!recv.length && !mine.length) return "";
+  return `<div class="card br-act">${recv.length ? `<div class="sum warn">🚚 ${L("شحنات وصلت فرعك بانتظار تأكيد الاستلام", "Shipments awaiting your receipt confirmation")}: ${recv.map(r => `<button class="btn xs green" data-brrecv="${esc(r.id)}">📦 ${esc(r.no)}</button>`).join(" ")}</div>` : ""}${mine.length ? `<div class="sum">🔔 ${L("طلبات بانتظار إجرائك", "Requests awaiting your action")}: ${mine.map(r => `<button class="btn xs" data-bropen="${esc(r.id)}">${esc(r.no)} • ${esc(brStName(r.status))}</button>`).join(" ")}</div>` : ""}</div>`;
 }

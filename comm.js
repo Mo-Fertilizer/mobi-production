@@ -275,26 +275,53 @@ const lastDay = ym => { const [y, m] = ym.split("-").map(Number); return `${pad(
 function commTemplate(M) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
   M = commNorm(JSON.parse(JSON.stringify(M)));
-  const wb = XLSX.utils.book_new(); const views = [];
-  const add = (name, ws) => { XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31)); views.push({ RTL: true }); };
-  const meta = XLSX.utils.aoa_to_sheet([["البند / Item", "القيمة / Value", "ملاحظة / Note"], ["الشهر / Month", M.month, "بصيغة YYYY-MM مثل 2026-11 / Format YYYY-MM"], ["نسبة الضريبة % / VAT %", num(M.vat), "التحصيلات تُقسم على (1 + الضريبة) / Collections are divided by (1 + VAT)"], ["المبيعات في التقارير شاملة الضريبة / Sales include VAT", "لا", "المبيعات في تقارير الفروع بدون الضريبة. اكتب «نعم» فقط إذا كانت شاملة / Sales are without VAT; write yes only if they include VAT"], ["حد المديونية أكثر من 90 يوم للحجز / 90+ day debt hold limit", num(M.limit), "يُحجز نصيب المندوب إذا زادت مديونيته عن الحد / A rep's share is held above this debt"], ["متوسط التحصيلات الأساسي / Collections baseline", num(M.baseline), M.baseline_label || ""], [], ["كل فرع في ورقة مستقلة بنفس شكل «التقرير الشهري لمندوبين الفروع». يمكن أيضاً استيراد ملف محاسب الفرع كما هو. / One sheet per branch in the branch accountant's monthly report layout."]]);
-  meta["!cols"] = [{ wch: 36 }, { wch: 16 }, { wch: 60 }]; add("الإعدادات Settings", meta);
   const REP_EN = { name: "Rep name", sales: "Month sales", sales_cmp: "Comparison sales", sales_g: "Sales growth", coll: "Month collections", coll_cmp: "Comparison collections", coll_g: "Collections growth", coll90: "Collections 90+ days", debt90: "Debt 90+ days", recon: "Reconciliations %", notices: "Notices %", notes: "Notes" };
-  const H = REP_COLS().map(c => `${c[1]}\n${REP_EN[c[0]] || ""}`);
+  // ورقة عمل واحدة لكل الفروع: الإعدادات في الأعلى ثم جدول واحد (سطر لكل مندوب، وعمودا كود الفرع واسمه)
+  const RC = REP_COLS();
+  const head = ["كود الفرع\nBranch code", "الفرع\nBranch", ...RC.map(c => `${c[1]}\n${REP_EN[c[0]] || ""}`)];
+  const aoa = [
+    ["بيانات عمولة الفروع — التقرير الشهري لمندوبين الفروع / Branch commission data — reps monthly report"], [],
+    ["الشهر / Month", M.month, "بصيغة YYYY-MM مثل 2026-11 / Format YYYY-MM"],
+    ["نسبة الضريبة % / VAT %", num(M.vat), "التحصيلات تُقسم على (1 + الضريبة) / Collections are divided by (1 + VAT)"],
+    ["المبيعات في التقارير شاملة الضريبة / Sales include VAT", "لا", "المبيعات بدون الضريبة. اكتب «نعم» فقط إذا كانت شاملة / write yes only if sales include VAT"],
+    ["حد المديونية أكثر من 90 يوم للحجز / 90+ day debt hold limit", num(M.limit), "يُحجز نصيب المندوب إذا زادت مديونيته عن الحد / share held above this debt"],
+    ["متوسط التحصيلات الأساسي / Collections baseline", num(M.baseline), M.baseline_label || ""],
+    [], ["اكتب سطراً لكل مندوب. كود الفرع إلزامي في كل سطر. يمكن إضافة أسطر لأي فرع. / One row per rep; the branch code is required on every row."], head];
+  const HR = aoa.length; // رقم سطر العناوين (1-based)
   M.groups.forEach(g => {
     const reps = g.reps && g.reps.length ? g.reps : g.ben.map(b => ({ name: b.name, debt90: num(b.debt) }));
-    const aoa = [["", "", "", "", "التقرير الشهري لمندوبين الفروع / Branch reps monthly report"], [], ["الفرع / Branch", g.name, "كود الفرع / Branch code", g.code || ""], ["التاريخ / Date", lastDay(M.month)], [], H];
-    reps.forEach(r => aoa.push(REP_COLS().map(c => c[0] === "name" || c[0] === "notes" ? (r[c[0]] || "") : r[c[0]] == null || c[0].endsWith("_g") ? "" : num(r[c[0]]))));
-    for (let i = 0; i < 6; i++) aoa.push(H.map(() => ""));
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    // معدلات النمو بمعادلات مثل ملف المحاسب
-    for (let r = 7; r < 7 + reps.length + 6; r++) { ws["D" + r] = { t: "n", f: `IF(C${r}=0,0,(B${r}-C${r})/C${r})`, z: "0%" }; ws["G" + r] = { t: "n", f: `IF(F${r}=0,0,(E${r}-F${r})/F${r})`, z: "0%" }; }
-    ws["!cols"] = [{ wch: 34 }, ...H.slice(1, -1).map(() => ({ wch: 15 })), { wch: 36 }];
-    add(`${g.code || "؟"}-${g.name}`, ws);
+    reps.forEach(r => aoa.push([g.code || "", g.name, ...RC.map(c => c[0] === "name" || c[0] === "notes" ? (r[c[0]] || "") : r[c[0]] == null || c[0].endsWith("_g") ? "" : num(r[c[0]]))]));
+    for (let k = 0; k < 2; k++) aoa.push([g.code || "", g.name, ...RC.map(() => "")]);
   });
-  wb.Workbook = { Views: views };
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  // أعمدة: A كود، B فرع، C مندوب، D مبيعات، E مقارن، F نمو، G تحصيل، H مقارن، I نمو
+  for (let r = HR + 1; r <= aoa.length; r++) { ws["F" + r] = { t: "n", f: `IFERROR(IF(N(E${r})=0,0,(N(D${r})-N(E${r}))/N(E${r})),0)`, z: "0%" }; ws["I" + r] = { t: "n", f: `IFERROR(IF(N(H${r})=0,0,(N(G${r})-N(H${r}))/N(H${r})),0)`, z: "0%" }; }
+  ws["!cols"] = [{ wch: 11 }, { wch: 16 }, { wch: 32 }, ...RC.slice(1, -1).map(() => ({ wch: 15 })), { wch: 36 }];
+  ws["!autofilter"] = { ref: `A${HR}:${XLSX.utils.encode_col(head.length - 1)}${aoa.length}` };
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "بيانات العمولة Data"); wb.Workbook = { Views: [{ RTL: true }] };
   XLSX.writeFile(wb, `Commission_Data_${M.month}.xlsx`); Store.log("export", "comm", M.month, "template");
-  toast(L("✓ تم تنزيل الملف — ورقة لكل فرع بنفس شكل تقرير محاسب الفرع. املأه ثم استورده", "✓ Downloaded — one sheet per branch"), 5000);
+  toast(L("✓ تم تنزيل الملف — ورقة واحدة لكل الفروع (سطر لكل مندوب). املأه ثم استورده", "✓ Downloaded — one sheet for all branches"), 5000);
+}
+// ورقة واحدة لكل الفروع → {meta, blocks[]}
+function parseAllSheet(rows) {
+  const hi = rows.findIndex(r => (r || []).some(x => arNorm(x).startsWith("كودالفرع")) && (r || []).some(x => arNorm(x).includes("مندوب") && String(x).length < 40));
+  if (hi < 0) return null;
+  const head = rows[hi].map(x => arNorm(x).replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660));
+  const cCode = head.findIndex(h => h.includes("كودالفرع")), cBr = head.findIndex((h, i) => i !== cCode && /^فرع/.test(h.replace(/[A-Za-z\s\n]/g, "")));
+  const idx = {}; const used = [cCode, cBr];
+  REP_COLS().forEach(([k, , any, not]) => { idx[k] = head.findIndex((h, i) => !used.includes(i) && !Object.values(idx).includes(i) && any.some(a => a.every(w => h.includes(arNorm(w)))) && !(not || []).some(w => h.includes(arNorm(w)))); });
+  const map = new Map();
+  for (let r = hi + 1; r < rows.length; r++) {
+    const row = rows[r] || [], o = {};
+    REP_COLS().forEach(([k]) => { const v = idx[k] >= 0 ? row[idx[k]] : ""; o[k] = k === "name" || k === "notes" ? String(v ?? "").trim() : (v === "" || v == null ? 0 : (typeof v === "number" ? v : num(String(v).replace("%", "")) / (/%/.test(String(v)) ? 100 : 1))); });
+    if (!o.name && !o.notes && !["sales", "sales_cmp", "coll", "coll_cmp", "coll90", "debt90"].some(k => num(o[k]))) continue;
+    const bn = cBr >= 0 ? String(row[cBr] ?? "").trim() : "";
+    const code = codeKey(String(row[cCode] ?? "").trim()) || brCodeOf(bn) || "";
+    const key = code || "?" + bn;
+    if (!map.has(key)) map.set(key, { name: bn || brNameOf(code), code, month: "", reps: [] });
+    map.get(key).reps.push(o);
+  }
+  return { meta: rows.slice(0, hi), blocks: [...map.values()] };
 }
 // قراءة ورقة واحدة بشكل تقرير المحاسب → {name, code, month, reps[]}
 function parseRepSheet(rows, sheetName) {
@@ -338,6 +365,8 @@ async function commImport(files) {
       for (const sn of wb.SheetNames) {
         const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: "" });
         if (/الاعدادات|الإعدادات|بيانات الشهر/.test(sn)) { meta = rows; continue; }
+        const all = parseAllSheet(rows);
+        if (all) { if (all.meta.some(r => String(r[0] || "").trim().startsWith("الشهر"))) meta = all.meta; blocks.push(...all.blocks.filter(b => b.reps.length)); continue; }
         const b = parseRepSheet(rows, sn); if (b && b.reps.length) blocks.push(b);
       }
     }

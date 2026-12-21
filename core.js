@@ -236,7 +236,7 @@ const PERM_TREE = () => [
   [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.cost", L("التكاليف وأسعار الخامات", "Costs & prices")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
   [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
   [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")], ["s.min", L("تحديد الحد الأدنى للطلب", "Set reorder levels")], ["s.purchase", L("إنشاء ومتابعة طلبات الشراء", "Create purchase requests")], ["s.price", L("تحديث أسعار الخامات", "Update prices")]]],
-  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.plist", L("شاشة قائمة الأسعار", "Price list screen")], ["b.items", L("الاطلاع على الأصناف المتاحة للطلب", "View available items")], ["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
+  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.plist", L("شاشة قائمة الأسعار", "Price list screen")], ["b.items", L("الاطلاع على الأصناف المتاحة للطلب", "View available items")], ["b.frecv", L("استلام المصنع لطلبات الفروع", "Factory receipt of branch requests")], ["b.sm", L("اعتماد مدير المبيعات لطلبات الفروع", "Sales manager approval")], ["b.ship", L("شحن طلبات الفروع", "Ship branch requests")], ["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
   ...(() => { const br = branchesSorted(); return br.length ? [[L("الفروع المسئول عنها", "Branches in charge"), br.map(b => ["br:" + b.code, `${b.code} • ${b.name}`])]] : []; })(),
   [L("العمولة والمبيعات", "Commission & sales"), [["v.comm", L("شاشة العمولة والمبيعات", "Commission screen")], ["c.edit", L("إعداد العمولة (المحاسب)", "Prepare commission (accountant)")], ["c.review", L("مراجعة العمولة", "Review commission")], ["c.approve", L("اعتماد المدير العام للعمولة", "GM approval of commission")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
@@ -528,7 +528,7 @@ function docCss() {
 }
 async function logoData() { if (!logoData.c) { try { logoData.c = await blobToData(await (await fetch("logo.png")).blob()); } catch (e) { logoData.c = "logo.png"; } } return logoData.c; }
 async function docCanvas(html, landscape) {
-  const W = landscape ? 1100 : 760, sc = 2;
+  const W = landscape ? 1100 : 760; let sc = 4; // دقة عالية للطباعة (~400 نقطة/بوصة)
   html = html.split('src="logo.png"').join(`src="${await logoData()}"`);
   const host = document.createElement("div"); host.className = "pfw"; host.style.cssText = `position:absolute;left:0;top:0;width:${W}px;z-index:-9;visibility:hidden;`;
   host.innerHTML = html; document.body.appendChild(host);
@@ -538,6 +538,7 @@ async function docCanvas(html, landscape) {
   if (el.getBoundingClientRect().height < pageH) el.style.minHeight = pageH + "px";
   const fit = el.dataset.fit === "1"; // مستند يجب أن يكون في صفحة واحدة (مثل قائمة الأسعار)
   const H = Math.ceil(el.getBoundingClientRect().height) + 8;
+  sc = Math.max(2, Math.min(sc, Math.floor(30000 / Math.max(H, 1) * 10) / 10, Math.floor(Math.sqrt(120e6 / (W * Math.max(H, 1))) * 10) / 10)); // حدود حجم اللوحة في المتصفح
   const xhtml = new XMLSerializer().serializeToString(el); host.remove();
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject x="0" y="0" width="${W}" height="${H}"><div xmlns="http://www.w3.org/1999/xhtml" class="pfw" style="width:${W}px"><style>${docCss()}${await fontCss()}</style>${xhtml}</div></foreignObject></svg>`;
   const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
@@ -551,12 +552,12 @@ async function docCanvas(html, landscape) {
   return cv;
 }
 async function pdfBlob(html, landscape) {
-  const opt = { margin: [8, 8, 10, 8], image: { type: "jpeg", quality: 0.95 }, jsPDF: { unit: "mm", format: "a4", orientation: landscape ? "landscape" : "portrait" } };
-  try { const cv = await docCanvas(html, landscape); return await html2pdf().set(opt).from(cv, "canvas").outputPdf("blob"); }
+  const opt = { margin: [8, 8, 10, 8], image: { type: "jpeg", quality: 0.98 }, jsPDF: { unit: "mm", format: "a4", orientation: landscape ? "landscape" : "portrait", compress: true } };
+  try { const cv = await docCanvas(html, landscape); const one = cv.height / cv.width <= (landscape ? 192 / 281 : 279 / 194) + 0.01; return await html2pdf().set({ ...opt, image: one ? { type: "png" } : opt.image }).from(cv, "canvas").outputPdf("blob"); }
   catch (e) { console.warn("FO render failed, fallback", e); }
   const host = document.createElement("div"); host.style.cssText = "position:fixed;left:-12000px;top:0;background:#fff;";
   host.innerHTML = html; document.body.appendChild(host);
-  try { await document.fonts.ready; return await html2pdf().set({ ...opt, html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" }, pagebreak: { mode: ["css", "legacy"] } }).from(host.firstElementChild).outputPdf("blob"); }
+  try { await document.fonts.ready; return await html2pdf().set({ ...opt, html2canvas: { scale: 4, useCORS: true, backgroundColor: "#ffffff" }, pagebreak: { mode: ["css", "legacy"] } }).from(host.firstElementChild).outputPdf("blob"); }
   finally { host.remove(); }
 }
 function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }

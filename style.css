@@ -484,3 +484,8 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .doc.cm1 .cm-fin { display: grid; grid-template-columns: 1fr 230px; gap: 10px; align-items: stretch; margin-top: 2px; }
 .doc.cm1 .cm-fin table { margin: 0; font-size: 10.5px; } .doc.cm1 .cm-fin .cm-sum { margin: 0; display: flex; flex-direction: column; justify-content: center; line-height: 1.6; }
 .doc.cm1 table.cm-d { font-size: 10.5px; } .doc.cm1 .cm-h { margin-top: 4px; font-size: 12px; }
+
+.doc .sig.br-sig { grid-template-columns: repeat(5, 1fr); gap: 8px; font-size: 11px; }
+.card.br-act { padding: 10px 14px; } .card.br-act .sum { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+@media print { * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } .doc { font-size: 105%; } }
