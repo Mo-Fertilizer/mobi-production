@@ -7,6 +7,9 @@
 const PL_UNITS = () => [["t", L("طن", "Tonne")], ["pack", L("عبوة", "Pack")], ["pail", L("سطل", "Pail")], ["can", L("جركن", "Jerrycan")], ["gallon", L("جالون", "Gallon")], ["carton", L("كرتون", "Carton")], ["kg", L("كجم", "kg")], ["l", L("لتر", "Liter")]];
 const plUnitName = u => (PL_UNITS().find(x => x[0] === u) || [u, u])[1];
 const canPL = () => isAdmin() || can("s.plist") || can("b.manage");
+// إعدادات قائمة الأسعار (سجل cfg في جدول plist ليقرأه الجميع ويعدله من له صلاحية القائمة)
+const PL_CFG_DEF = { title: "أسعار المركبات", ceo_title: "الرئيس التنفيذي", ceo_name: "", ceo_sig: "", stamp: "", show_sig: false, show_stamp: false, show_pub: true, notes: null };
+const plCfg = () => ({ ...PL_CFG_DEF, ...(DB_PLCFG_TMP || Store.get("plist", "cfg") || {}) });
 const PL_NOTES = ["الأسعار خاضعة لظروف السوق وتتم مراجعتها شهرياً وتتغير حسب تغير أسعار المواد الخام ومقدار توفرها.", "أسعار الأسمدة الحبيبية على أساس تسليم المصنع بالرياض عدا سلفات البوتاسيوم المحبب.", "أسعار الأسمدة الذوابة والسائلة والمعلقة على أساس واصل مناطق المملكة بشرط ألا تقل عن 25 طن أو مضاعفاتها.", "سياسة البيع والتحصيل والخصومات (مرفقة) تعتبر جزءاً لا يتجزأ من هذه التسعيرة."];
 // قائمة 2026/12/01 كما في الورقة المعتمدة
 const PL_SEED = () => {
@@ -26,7 +29,7 @@ const PL_SEED = () => {
     r(G4, "حامض فوسفوريك سائل (0/85/0 + مغ) الفوسفور على شكل H3Po4", "1230850MG20L", "20 لتر", 140, 150, "gallon"), r(G4, "7/7/10 + ع.ن لنباتات الزينة", "1231077L15", "كرتون", 165, 175, "carton")
   ];
 };
-const plAll = () => Store.list("plist").sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.id).localeCompare(String(a.id)));
+const plAll = () => Store.list("plist").filter(x => x.id !== "cfg").sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.id).localeCompare(String(a.id)));
 const plCurrent = () => plAll().find(x => x.status === "published") || null;
 const plSeenKey = () => "pf-pl-seen-" + (me ? me.email : "");
 const plUnseen = () => { const c = plCurrent(); if (!c) return false; try { return localStorage.getItem(plSeenKey()) !== c.id + "@" + (c.published_at || ""); } catch (e) { return false; } };
@@ -78,10 +81,10 @@ VIEW_FN["plist/list"] = (m) => {
   const show = PLV && Store.get("plist", PLV) ? Store.get("plist", PLV) : (cur || (canPL() ? all[0] : null));
   if (cur && show && show.id === cur.id) plMarkSeen();
   if (typeof branchBadges === "function") branchBadges();
-  m.innerHTML = `<div class="card"><h2>💲 ${L("قائمة أسعار المنتجات", "Product price list")} ${show ? `<span class="tag ${show.status === "published" ? "green" : "amber"}">${show.status === "published" ? "📢 " + L("منشورة للفروع", "Published") : "📝 " + L("مسودة", "Draft")}</span> <span class="note">${esc(show.date)}${show.published_by ? " • " + esc(show.published_by) : ""}</span>` : ""}
+  m.innerHTML = `<div class="card"><h2>💲 ${L("قائمة أسعار المنتجات", "Product price list")} ${show ? `<span class="tag ${show.status === "published" ? "green" : "amber"}">${show.status === "published" ? "📢 " + L("منشورة للفروع", "Published") : "📝 " + L("مسودة", "Draft")}</span> <span class="note">${esc(show.date)}${show.appr_date ? ` • ${L("اعتماد", "approved")} ${esc(show.appr_date)}` : ""}${show.published_by ? " • " + esc(show.published_by) : ""}</span>` : ""}
       <span class="act">${canPL() ? `<button class="btn sm green" id="plNew">➕ ${cur ? L("تعديل الأسعار (نسخة جديدة)", "Edit prices (new version)") : L("إنشاء القائمة", "Create list")}</button>${show && show.status === "draft" ? `<button class="btn sm" id="plEd">✏️ ${L("تعديل المسودة", "Edit draft")}</button>` : ""}<button class="btn sm ghost" id="plTpl">📥 ${L("ملف تحديث الأسعار (Excel)", "Price update file (Excel)")}</button><button class="btn sm ghost" id="plImp">📤 ${L("استيراد", "Import")}</button>` : ""}
       ${show && can("x.export") ? `<button class="btn sm ghost" id="plPdf">📕 PDF</button><button class="btn sm ghost" id="plPr">🖨️</button><button class="btn sm ghost" id="plX">📗 Excel</button>` : ""}${show && can("x.whatsapp") ? `<button class="btn sm wa" id="plWa">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}</span></h2>
-    ${all.length > 1 && canPL() ? `<div class="toolbar"><label>${L("الإصدار", "Version")} <select id="plSel">${all.map(x => `<option value="${esc(x.id)}" ${show && x.id === show.id ? "selected" : ""}>${esc(x.date)} — ${x.status === "published" ? L("منشورة", "published") : L("مسودة", "draft")}${cur && x.id === cur.id ? " ★" : ""}</option>`).join("")}</select></label></div>` : ""}
+    ${all.length > 1 && canPL() ? `<div class="toolbar"><label>${L("الإصدار", "Version")} <select id="plSel">${all.map(x => `<option value="${esc(x.id)}" ${show && x.id === show.id ? "selected" : ""}>${esc(x.date)}${x.appr_date ? " (" + L("اعتماد", "appr.") + " " + esc(x.appr_date) + ")" : ""} — ${x.status === "published" ? L("منشورة", "published") : L("مسودة", "draft")}${cur && x.id === cur.id ? " ★" : ""}</option>`).join("")}</select></label></div>` : ""}
     ${!show ? `<div class="empty">${canPL() ? L("لا توجد قائمة أسعار بعد — اضغط «إنشاء القائمة» (تبدأ بقائمة 2026/12/01)", "No price list yet") : L("لم تُنشر قائمة أسعار بعد", "No price list published yet")}</div>` : `<div id="plT"></div>`}</div>`;
   if (show) {
     const prev = all.find(x => x.status === "published" && x.date < show.date && x.id !== show.id);
@@ -107,11 +110,11 @@ VIEW_FN["plist/list"] = (m) => {
 /* ---------- تعديل القائمة ---------- */
 function plEdit(id, pre) {
   const base = id ? Store.get("plist", id) : (pre || plCurrent());
-  const L0 = id ? JSON.parse(JSON.stringify(base)) : { id: null, date: today(), status: "draft", title: "أسعار المركبات", notes: base ? [...(base.notes || PL_NOTES)] : [...PL_NOTES], items: base ? JSON.parse(JSON.stringify(base.items || [])).map(x => ({ ...x, id: x.id || uid() })) : plAutoLink(PL_SEED()) };
+  const L0 = id ? JSON.parse(JSON.stringify(base)) : { id: null, date: today(), status: "draft", title: plCfg().title, appr_date: "", notes: base ? [...(base.notes || plCfg().notes || PL_NOTES)] : [...(plCfg().notes || PL_NOTES)], items: base ? JSON.parse(JSON.stringify(base.items || [])).map(x => ({ ...x, id: x.id || uid() })) : plAutoLink(PL_SEED()) };
   if (pre && !id) { L0.items = pre.items; if (pre.date) L0.date = pre.date; if (pre.notes) L0.notes = pre.notes; }
   const prods = productsSorted().map(p => ({ code: p.code, name: p.name, add_code: p.add_code || "", sub: [p.pack, p.grp].filter(Boolean).join(" • ") }));
   const b = openDlg(`💲 ${id ? L("تعديل قائمة الأسعار", "Edit price list") : L("قائمة أسعار جديدة", "New price list")}`, `
-    <div class="form f3"><div><label>${L("تاريخ القائمة", "List date")}</label><input type="date" id="peD" value="${esc(L0.date)}"></div><div class="w2"><label>${L("العنوان", "Title")}</label><input id="peT" value="${esc(L0.title || "أسعار المركبات")}"></div></div>
+    <div class="form f4"><div><label>${L("سارية من (تاريخ القائمة)", "Effective date")}</label><input type="date" id="peD" value="${esc(L0.date)}"></div><div><label>${L("تاريخ اعتماد القائمة (يدوي)", "Approval date (manual)")}</label><input type="date" id="peAD" value="${esc(L0.appr_date || "")}"></div><div class="w2"><label>${L("العنوان", "Title")}</label><input id="peT" value="${esc(L0.title || plCfg().title)}"></div></div>
     <div class="tw mt" style="max-height:56vh"><table class="lines" style="width:100%"><thead><tr><th>${L("النوع", "Type")}</th><th>${L("المركب", "Compound")}</th><th>${L("الكود", "Code")}</th><th>${L("العبوة", "Pack")}</th><th>${L("جملة", "Wholesale")}</th><th>${L("قطاعي", "Retail")}</th><th>${L("الوحدة", "Unit")}</th><th>${L("عبوات/وحدة", "Packs/unit")}</th><th>${L("منتجات الموقع", "Site products")}</th><th></th></tr></thead><tbody id="peL"></tbody></table></div>
     <div class="row mt"><button class="btn sm ghost" id="peAdd">➕ ${L("بند", "Row")}</button><button class="btn sm ghost" id="peAuto">🔗 ${L("ربط تلقائي بالمنتجات", "Auto-link products")}</button><span class="sp"></span><span class="note">${L("الأسعار بالريال لكل وحدة (طن / عبوة / سطل / جركن…)", "Prices in SAR per unit")}</span></div>
     <div class="form mt"><div class="full"><label>${L("ملاحظات أسفل القائمة (سطر لكل ملاحظة)", "Footer notes (one per line)")}</label><textarea id="peN" rows="4">${esc((L0.notes || []).join("\n"))}</textarea></div></div>
@@ -132,7 +135,7 @@ function plEdit(id, pre) {
   if ($("peDel")) $("peDel").onclick = async () => { if (!await ask(L("حذف هذه المسودة؟", "Delete draft?"))) return; await Store.del("plist", L0.id); closeDlg(); PLV = null; route(true); };
   const save = async pub => {
     L0.items = L0.items.filter(x => String(x.name || "").trim());
-    Object.assign(L0, { date: $("peD").value || today(), title: $("peT").value.trim() || "أسعار المركبات", notes: $("peN").value.split("\n").map(x => x.trim()).filter(Boolean) });
+    Object.assign(L0, { date: $("peD").value || today(), appr_date: $("peAD").value || "", title: $("peT").value.trim() || "أسعار المركبات", notes: $("peN").value.split("\n").map(x => x.trim()).filter(Boolean) });
     if (!L0.id) { const n = await Store.next("plist-" + L0.date.slice(0, 4)); L0.id = `PL-${L0.date}-${n}`; L0.created_by = me.full_name; L0.created_at = nowIso(); }
     if (pub) Object.assign(L0, { status: "published", published_by: me.full_name, published_email: me.email, published_at: nowIso() });
     await Store.put("plist", L0); await Store.log(pub ? "publish" : "update", "plist", L0.id, `${L0.items.length} ${L("صنف", "items")}${pub ? " • " + L("نشر للفروع", "published") : ""}`);
@@ -193,19 +196,20 @@ function plDocHtml(Lx) {
   const PAL = ["#e8f3ec", "#e7f0f8", "#fbf3e2", "#f3eaf6", "#eaf4f3"];
   let n = 0;
   const body = groups.map((g, gi) => g.items.map((it, i) => `<tr style="background:${i % 2 ? "#fff" : "#fbfdfd"}">${i === 0 ? `<td rowspan="${g.items.length}" class="pl-g" style="background:${PAL[gi % PAL.length]}"><div>${esc(en ? (PL_GRP_EN[g.grp] || g.grp) : g.grp)}${both && PL_GRP_EN[g.grp] ? `<br><small>${PL_GRP_EN[g.grp]}</small>` : ""}</div></td>` : ""}<td class="pl-c">${++n}</td><td class="pl-nm">${esc(it.name)}</td><td class="pl-cd">${esc(it.code || "—")}</td><td class="pl-c">${esc(en ? packEn(it.pack) : it.pack || "")}</td><td class="pl-c">${uN(it)}</td><td class="pl-p">${pr(it.whole)}</td><td class="pl-p">${pr(it.retail)}</td></tr>`).join("")).join("");
-  const notes = (Lx.notes && Lx.notes.length ? Lx.notes : PL_NOTES);
+  const notes = (Lx.notes && Lx.notes.length ? Lx.notes : plCfg().notes || PL_NOTES);
   const noteEn = t => { const k = PL_NOTES.indexOf(t); return k >= 0 ? PL_NOTES_EN[k] : ""; };
   const dateS = String(Lx.date).replace(/-/g, "/");
-  const ttl = Lx.title || "أسعار المركبات";
-  const ceo = S().ceo_name || "";
+  const ttl = Lx.title || plCfg().title || "أسعار المركبات";
+  const P = plCfg(), ceo = P.ceo_name || S().ceo_name || "";
+  const apprS = Lx.appr_date ? String(Lx.appr_date).replace(/-/g, "/") : "";
   const html = docHtml(`${ttl} ${L("في", "as of")} ${dateS}`, `
-    <div class="pl-band"><div><b>${en ? "Product Price List" : esc(ttl)}</b>${both ? `<span>Product Price List</span>` : ""}</div><div class="pl-dt">${T("سارية اعتباراً من", "Effective from")}<b>${esc(dateS)}</b></div></div>
+    <div class="pl-band"><div><b>${en ? "Product Price List" : esc(ttl)}</b>${both ? `<span>Product Price List</span>` : ""}</div><div class="pl-dts"><div class="pl-dt">${T("تاريخ الاعتماد", "Approval date")}<b>${apprS ? esc(apprS) : "&nbsp;….../…../……"}</b></div><div class="pl-dt">${T("سارية اعتباراً من", "Effective from")}<b>${esc(dateS)}</b></div></div></div>
     <table class="pl-t"><thead><tr><th style="width:40px">${T("النوع", "Type")}</th><th style="width:22px">${en ? "#" : "م"}</th><th>${T("المركب", "Compound")}</th><th>${T("الكود", "Code")}</th><th>${T("العبوة", "Pack")}</th><th>${T("الوحدة", "Unit")}</th><th>${T("سعر الجملة", "Wholesale")}<small class="pl-en">${en ? "SAR" : both ? "ريال / SAR" : "ريال"}</small></th><th>${T("سعر القطاعي", "Retail")}<small class="pl-en">${en ? "SAR" : both ? "ريال / SAR" : "ريال"}</small></th></tr></thead><tbody>${body}</tbody></table>
     <div class="pl-bot">
       <div class="pl-notes"><div class="pl-nh">${T("ملاحظات", "Notes")}</div><ol>${notes.map(t => `<li>${en && noteEn(t) ? esc(noteEn(t)) : esc(t)}${both && noteEn(t) ? `<small class="pl-en">${esc(noteEn(t))}</small>` : ""}</li>`).join("")}</ol></div>
-      <div class="pl-ceo"><div class="pl-nh">${T("اعتماد الرئيس التنفيذي", "CEO approval")}</div>${ceo ? `<div class="pl-cn">${esc(ceo)}</div>` : ""}${sigOf(emailByName(ceo)) && ceo ? `<img class="sg-img" src="${sigOf(emailByName(ceo))}" alt="">` : `<div class="pl-sl">${T("التوقيع", "Signature")}</div>`}<div class="pl-st">${T("الختم", "Stamp")}</div></div>
+      <div class="pl-ceo"><div class="pl-nh">${en ? "CEO approval" : `اعتماد ${esc(P.ceo_title || "الرئيس التنفيذي")}`}${both ? `<small class="pl-en">CEO approval</small>` : ""}</div>${ceo ? `<div class="pl-cn">${esc(ceo)}</div>` : ""}<div class="pl-box">${P.show_sig && (P.ceo_sig || sigOf(emailByName(ceo))) ? `<img class="pl-sig" src="${P.ceo_sig || sigOf(emailByName(ceo))}" alt="">` : ""}${P.show_stamp && P.stamp ? `<img class="pl-stamp" src="${P.stamp}" alt="">` : ""}</div></div>
     </div>
-    ${Lx.published_by ? `<div class="pl-pub">${en ? "Prepared & published by" : both ? "أُعدت ونُشرت بواسطة / Prepared & published by" : "أُعدت ونُشرت بواسطة"}: <b>${esc(Lx.published_by)}</b>${Lx.published_at ? " • " + esc(dt(Lx.published_at)) : ""}</div>` : ""}`, { no: dateS, sub: Lx.status === "published" ? L("منشورة للفروع", "Published") : L("مسودة", "Draft") });
+    ${Lx.published_by && P.show_pub ? `<div class="pl-pub">${en ? "Prepared & published by" : both ? "أُعدت ونُشرت بواسطة / Prepared & published by" : "أُعدت ونُشرت بواسطة"}: <b>${esc(Lx.published_by)}</b>${Lx.published_at ? " • " + esc(dt(Lx.published_at)) : ""}</div>` : ""}`, { no: dateS, sub: Lx.status === "published" ? L("منشورة للفروع", "Published") : L("مسودة", "Draft") });
   return html.replace('<div class="doc"', '<div class="doc pl1" data-fit="1"');
 }
 
@@ -232,3 +236,52 @@ VIEW_FN["fg/profit"] = (m) => {
   $("prU").onchange = () => { PRF.u = $("prU").value; route(true); };
   wireExport(m, "prf", () => ({ title: L("ربحية المنتجات", "Product profitability"), sub: cur ? `${L("قائمة أسعار", "Price list")} ${cur.date} • ${L("لكل", "per")} ${PRF.u}` : "", file: "Profitability", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
+
+/* ============================ إعدادات قائمة الأسعار ============================ */
+// صورة الختم: نحذف الخلفية البيضاء ونصغر الحجم ونحافظ على اللون
+async function plImgFile(kind) {
+  const f = await pickFile("image/*"); if (!f) return null;
+  const img = new Image(); img.src = URL.createObjectURL(f); await img.decode();
+  const k = Math.min(1, 420 / Math.max(img.width, img.height)), cv = document.createElement("canvas");
+  cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+  const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0, cv.width, cv.height);
+  if (kind === "sig" && typeof sigFromCanvas === "function") return sigFromCanvas(cv);
+  const d = cx.getImageData(0, 0, cv.width, cv.height), px = d.data;
+  for (let i = 0; i < px.length; i += 4) { const mn = Math.min(px[i], px[i + 1], px[i + 2]); if (mn > 225) px[i + 3] = 0; else if (mn > 190) px[i + 3] = Math.round(px[i + 3] * (225 - mn) / 35); }
+  cx.putImageData(d, 0, 0); return cv.toDataURL("image/png");
+}
+VIEW_FN["plist/settings"] = (m) => {
+  VIEW_LIVE = false;
+  if (!canPL()) { m.innerHTML = `<div class="card empty">${L("غير مسموح", "Not allowed")}</div>`; return; }
+  const c = plCfg(); const cur = plCurrent() || plAll()[0];
+  const draw = () => {
+    m.innerHTML = `<div class="card"><h2>⚙️ ${L("إعدادات قائمة الأسعار", "Price list settings")} <span class="act">${cur ? `<button class="btn sm ghost" id="psEd">✏️ ${L("تعديل القائمة الحالية", "Edit current list")}</button><button class="btn sm ghost" id="psPv">👁️ ${L("معاينة PDF", "Preview PDF")}</button>` : ""}<button class="btn sm green" id="psSv">💾 ${L("حفظ", "Save")}</button></span></h2>
+      <div class="form f3">
+        <div><label>${L("عنوان القائمة الافتراضي", "Default title")}</label><input id="psT" value="${esc(c.title || "")}"></div>
+        <div><label>${L("صفة المعتمد", "Approver title")}</label><input id="psCT" value="${esc(c.ceo_title || "")}"></div>
+        <div><label>${L("اسم المعتمد (اختياري)", "Approver name (optional)")}</label><input id="psCN" value="${esc(c.ceo_name || "")}"></div>
+        <div class="full"><label>${L("الملاحظات الافتراضية أسفل القائمة (سطر لكل ملاحظة)", "Default footer notes (one per line)")}</label><textarea id="psN" rows="4">${esc((c.notes || PL_NOTES).join("\n"))}</textarea></div>
+      </div></div>
+      <div class="pl-setg">
+        <div class="card"><h2>✍️ ${L("توقيع المعتمد", "Approver signature")}</h2>
+          <div class="pl-prev">${c.ceo_sig ? `<img src="${c.ceo_sig}">` : `<span class="note">${L("لا يوجد توقيع — المربع يُطبع فارغاً للتوقيع يدوياً", "No signature — box prints empty")}</span>`}</div>
+          <div class="row mt"><button class="btn sm ghost" id="psSig">📤 ${L("رفع صورة التوقيع", "Upload signature")}</button>${c.ceo_sig ? `<button class="btn sm red" id="psSigX">🗑️</button>` : ""}<span class="sp"></span><label class="chk"><input type="checkbox" id="psShS" ${c.show_sig ? "checked" : ""}> ${L("إظهار التوقيع في القائمة", "Show on list")}</label></div></div>
+        <div class="card"><h2>🔵 ${L("الختم", "Stamp")}</h2>
+          <div class="pl-prev">${c.stamp ? `<img src="${c.stamp}">` : `<span class="note">${L("لا يوجد ختم — المربع يُطبع فارغاً للختم يدوياً", "No stamp — box prints empty")}</span>`}</div>
+          <div class="row mt"><button class="btn sm ghost" id="psSt">📤 ${L("رفع صورة الختم", "Upload stamp")}</button>${c.stamp ? `<button class="btn sm red" id="psStX">🗑️</button>` : ""}<span class="sp"></span><label class="chk"><input type="checkbox" id="psShT" ${c.show_stamp ? "checked" : ""}> ${L("إظهار الختم في القائمة", "Show on list")}</label></div></div>
+        <div class="card"><h2>📄 ${L("خيارات الطباعة", "Print options")}</h2>
+          <label class="chk"><input type="checkbox" id="psShP" ${c.show_pub ? "checked" : ""}> ${L("إظهار سطر «أُعدت ونُشرت بواسطة» أسفل القائمة", "Show 'Prepared & published by' line")}</label>
+          <p class="note">${L("مربع اعتماد الرئيس التنفيذي يُطبع فارغاً إلا إذا فعّلت إظهار التوقيع أو الختم. تاريخ الاعتماد يُكتب يدوياً في نافذة تعديل القائمة ويظهر في العنوان، وهو مستقل عن تاريخ الطباعة أو التصدير.", "The CEO box prints empty unless signature/stamp is enabled. The approval date is set manually in the list editor.")}</p></div>
+      </div>`;
+    const grab = () => Object.assign(c, { title: $("psT").value.trim() || PL_CFG_DEF.title, ceo_title: $("psCT").value.trim() || PL_CFG_DEF.ceo_title, ceo_name: $("psCN").value.trim(), notes: $("psN").value.split("\n").map(x => x.trim()).filter(Boolean), show_sig: $("psShS").checked, show_stamp: $("psShT").checked, show_pub: $("psShP").checked });
+    $("psSig").onclick = async () => { grab(); const d = await plImgFile("sig"); if (d) { c.ceo_sig = d; c.show_sig = true; draw(); } };
+    $("psSt").onclick = async () => { grab(); const d = await plImgFile("stamp"); if (d) { c.stamp = d; c.show_stamp = true; draw(); } };
+    if ($("psSigX")) $("psSigX").onclick = () => { grab(); c.ceo_sig = ""; c.show_sig = false; draw(); };
+    if ($("psStX")) $("psStX").onclick = () => { grab(); c.stamp = ""; c.show_stamp = false; draw(); };
+    $("psSv").onclick = async () => { grab(); await Store.put("plist", { ...c, id: "cfg" }); await Store.log("update", "plist", "cfg", L("إعدادات قائمة الأسعار", "Price list settings")); toast(L("✓ تم حفظ الإعدادات", "✓ Saved")); };
+    if ($("psEd")) $("psEd").onclick = () => { if (cur.status === "draft") plEdit(cur.id); else plEdit(null); };
+    if ($("psPv")) $("psPv").onclick = async () => { grab(); const old = Store.get("plist", "cfg"); DB_PLCFG_TMP = c; try { await savePdf(withDoc(() => plDocHtml(cur)), `Price_List_${cur.date}_preview`); } finally { DB_PLCFG_TMP = null; } };
+  };
+  draw();
+};
+let DB_PLCFG_TMP = null;
