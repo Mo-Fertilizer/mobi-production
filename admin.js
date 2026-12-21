@@ -183,8 +183,8 @@ VIEW_FN["admin/users"] = (m) => {
   mountTable($("usList"), [{ k: "full_name", t: L("الاسم", "Name"), f: r => `<b>${esc(r.full_name)}</b>` }, { k: "email", t: CLOUD ? L("البريد", "Email") : L("المستخدم", "User"), f: r => `<span dir="ltr">${esc(r.email)}</span>` }, { k: "role", t: L("النوع", "Role"), f: r => r.role === "admin" ? `<span class="tag amber">👑 ${L("مدير كامل", "Full admin")}</span>` : `<span class="tag">🔐 ${L("محدود", "Limited")}</span>` }, { k: "perms", t: L("الصلاحيات", "Permissions"), f: r => r.role === "admin" ? L("كل الشاشات", "All screens") : tree.map(([g, it]) => { const n = it.filter(x => (r.perms || []).includes(x[0])).length; return n ? `${esc(g)} <span class="tag">${n}/${it.length}</span>` : ""; }).join(" ") }, { k: "whatsapp", t: L("واتساب", "WhatsApp"), f: r => `<span dir="ltr">${esc(r.whatsapp || "")}</span>` }, { k: "active", t: L("الحالة", "Status"), f: r => r.active ? "✓ " + L("نشط", "Active") : `<span class="tag red">${L("موقوف", "Disabled")}</span>` }, { k: "x", t: "", f: () => `<button class="btn xs">✏️ ${L("تعديل", "Edit")}</button>` }], DB.users, { click: r => editUser(r) });
   $("usNew").onclick = () => editUser(null);
 };
-function editUser(u0) {
-  const u = u0 ? { ...u0, perms: [...(u0.perms || [])] } : { email: "", full_name: "", role: "staff", perms: ["v.home", "v.prod", "o.new", "x.export"], active: true, whatsapp: "" };
+function editUser(u0, preset) {
+  const u = u0 ? { ...u0, perms: [...(u0.perms || [])] } : { email: "", full_name: "", role: "staff", perms: ["v.home", "v.prod", "o.new", "x.export"], active: true, whatsapp: "", ...(preset || {}) };
   const tree = PERM_TREE();
   const b = openDlg(u0 ? `✏️ ${u.full_name}` : `➕ ${L("مستخدم جديد", "New user")}`, `<div class="form">
     <div><label>${L("الاسم", "Name")}</label><input id="euN" value="${esc(u.full_name)}"></div>
@@ -200,7 +200,7 @@ function editUser(u0) {
   const sync = () => { $("euPerms").style.display = $("euR").value === "admin" ? "none" : ""; tree.forEach((_, gi) => { const all = $$(`[data-gi="${gi}"]`, b); $$(`[data-g="${gi}"]`, b)[0].checked = all.every(c => c.checked); }); };
   $("euR").onchange = sync; $$("[data-p]", b).forEach(c => c.onchange = sync);
   $$("[data-g]", b).forEach(c => c.onchange = () => { $$(`[data-gi="${c.dataset.g}"]`, b).forEach(x => x.checked = c.checked); });
-  $("euBr").onclick = () => { const keep = ["v.branch", "v.plist", "b.request", "b.only", "x.export", "x.whatsapp"]; $$("[data-p]", b).forEach(c => { if (!c.dataset.p.startsWith("br:")) c.checked = keep.includes(c.dataset.p); }); sync(); toast(L("حدد الآن الفرع المسئول عنه من «الفروع المسئول عنها»", "Now tick the user's branch under Branches in charge"), 4000); };
+  $("euBr").onclick = () => { const keep = ["v.branch", "v.plist", "b.items", "b.request", "b.only", "x.export", "x.whatsapp"]; $$("[data-p]", b).forEach(c => { if (!c.dataset.p.startsWith("br:")) c.checked = keep.includes(c.dataset.p); }); sync(); toast(L("حدد الآن الفرع المسئول عنه من «الفروع المسئول عنها»", "Now tick the user's branch under Branches in charge"), 4000); };
   $("euAll").onclick = () => { $$("[data-p],[data-g]", b).forEach(c => c.checked = true); }; $("euNone").onclick = () => { $$("[data-p],[data-g]", b).forEach(c => c.checked = false); };
   sync();
   if ($("euD")) $("euD").onclick = async () => { if (!await ask(L("حذف المستخدم؟", "Delete user?"))) return; await Store.delUser(u.email); await Store.log("delete", "users", u.email, u.full_name); closeDlg(); route(true); };

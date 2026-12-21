@@ -471,3 +471,16 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .doc.cm1 .cm-bm .cm-en { margin-inline-start: 5px; }
 .doc.pl1 .pl-box { overflow: hidden; } .doc.pl1 .pl-sig { max-width: 130px; max-height: 58px; position: relative; z-index: 1; }
 .doc.pl1 .pl-stamp { position: absolute; inset-inline-start: 6px; top: 50%; transform: translateY(-50%); max-width: 80px; max-height: 80px; opacity: .85; }
+
+/* v16: مربع الختم في الوسط */
+.doc.pl1 .pl-bot { grid-template-columns: 1fr 140px 180px; }
+.doc.pl1 .pl-stbox { border: 1px solid #cfdcdc; border-radius: 6px; padding: 5px 8px; font-size: 10.5px; text-align: center; display: flex; flex-direction: column; }
+.doc.pl1 .pl-stbox .pl-nh .pl-en { display: inline; }
+.doc.pl1 .pl-stamp2 { max-width: 108px; max-height: 96px; opacity: .92; }
+.doc.pl1 .pl-dts .pl-dt { border-inline-start: 0; }
+
+/* v16: خطاب العمولة بعمود واحد */
+.doc.cm1 .cm-gh td { background: #e7f0f8; color: #10355f; font-size: 10.5px; border-top: 1.5px solid #9fb8d8; }
+.doc.cm1 .cm-fin { display: grid; grid-template-columns: 1fr 230px; gap: 10px; align-items: stretch; margin-top: 2px; }
+.doc.cm1 .cm-fin table { margin: 0; font-size: 10.5px; } .doc.cm1 .cm-fin .cm-sum { margin: 0; display: flex; flex-direction: column; justify-content: center; line-height: 1.6; }
+.doc.cm1 table.cm-d { font-size: 10.5px; } .doc.cm1 .cm-h { margin-top: 4px; font-size: 12px; }

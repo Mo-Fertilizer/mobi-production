@@ -325,16 +325,17 @@ VIEW_FN["branch/rep"] = (m) => {
 };
 
 /* ============================ الفروع ============================ */
-VIEW_FN["plist/branches"] = (m) => {
+VIEW_FN["admin/branches"] = (m) => {
   if (!isBrMgr()) { m.innerHTML = `<div class="card empty">${L("غير مسموح", "Not allowed")}</div>`; return; }
   const B = branchesSorted();
   const users = code => DB.users.filter(u => (u.perms || []).includes("br:" + code)).map(u => u.full_name || u.email).join("، ");
-  m.innerHTML = `<div class="card"><h2>🏬 ${L("الفروع", "Branches")} <span class="act">${BR_DEFAULT.some(x => !Store.get("branches", x[0])) ? `<button class="btn sm" id="bsDef">📋 ${L("تحميل قائمة الفروع الرسمية (17 فرع)", "Load official branch list (17)")}</button>` : ""}<button class="btn sm green" id="bsNew">➕ ${L("فرع جديد", "New branch")}</button>${exportBar("bss")}</span></h2>
-    <p class="note">${L("كود الفرع يظهر في نموذج طلب التحويل. لربط مستخدم بفرعه: الإدارة ← المستخدمون ← تعديل ← «الفروع المسئول عنها» (واضغط «قالب مستخدم فرع» لتحديد صلاحياته تلقائياً).", "The branch code appears on the transfer form. Link users under Admin → Users → Branches in charge.")}</p><div id="bsL"></div></div>`;
+  m.innerHTML = `<div class="card"><h2>🏬 ${L("الفروع", "Branches")} <span class="act">${BR_DEFAULT.some(x => !Store.get("branches", x[0])) ? `<button class="btn sm" id="bsDef">📋 ${L("تحميل قائمة الفروع الرسمية (17 فرع)", "Load official branch list (17)")}</button>` : ""}${isAdmin() ? `<button class="btn sm" id="bsAcc">👥 ${L("إنشاء حسابات مسئولي الفروع", "Create branch manager accounts")}</button>` : ""}<button class="btn sm green" id="bsNew">➕ ${L("فرع جديد", "New branch")}</button>${exportBar("bss")}</span></h2>
+    <p class="note">${L("اضغط على أي فرع لاستكمال بياناته (المنطقة، الجوال، العناوين) وإضافة مستخدمي الفرع وتحديد صلاحياتهم: إنشاء طلبات التحويل، الاطلاع على قائمة الأسعار، والأصناف المتاحة.", "Click a branch to complete its data and add its users with their permissions.")}</p><div id="bsL"></div></div>`;
   const cols = [{ k: "code", t: L("كود الفرع / العميل", "Code"), f: r => `<code>${esc(r.code)}</code>` }, { k: "name", t: L("اسم الفرع", "Name") }, { k: "region", t: L("المنطقة", "Region") }, { k: "phone", t: L("الجوال", "Phone") }, { k: "address", t: L("عنوان المراسلة", "Address") }, { k: "delivery", t: L("عنوان التسليم", "Delivery address") }, { k: "users", t: L("المستخدمون", "Users") }, { k: "st", t: L("الحالة", "Status"), f: r => r.active === false ? `<span class="tag red">${L("موقوف", "Inactive")}</span>` : "✓" }];
   const rows = B.map(b => ({ ...b, users: users(b.code), st: b.active === false ? L("موقوف", "Inactive") : L("نشط", "Active") }));
   mountTable($("bsL"), cols, rows, { click: r => editBranch(r.code), empty: L("لا توجد فروع — أضف أول فرع", "No branches yet") });
   $("bsNew").onclick = () => editBranch(null);
+  if ($("bsAcc")) $("bsAcc").onclick = () => brAccounts();
   if ($("bsDef")) $("bsDef").onclick = async () => { const add = BR_DEFAULT.filter(x => !Store.get("branches", x[0])).map(x => ({ id: x[0], code: x[0], name: x[1], active: true })); await Store.putMany("branches", add); await Store.log("create", "branches", "", `${add.length} ${L("فرع", "branches")}`); toast(`✓ ${add.length} ${L("فرع", "branches")}`); route(true); };
   wireExport(m, "bss", () => ({ title: L("الفروع", "Branches"), file: "Branches", cols: cols.map(c => ({ ...c, f: null })), rows }));
 };
@@ -348,13 +349,96 @@ function editBranch(code) {
     <div class="full"><label>${L("عنوان المراسلة", "Account address")}</label><input id="ebA" value="${esc(b.address || "")}"></div>
     <div class="full"><label>${L("عنوان التسليم", "Delivery address")}</label><input id="ebD" value="${esc(b.delivery || "")}"></div>
     <div><label>${L("الحالة", "Status")}</label><select id="ebS"><option value="1">${L("نشط", "Active")}</option><option value="0" ${b.active === false ? "selected" : ""}>${L("موقوف", "Inactive")}</option></select></div></div>
-    <div class="foot">${b0 && !Store.list("breq").some(r => String(r.branch) === String(b.code)) ? `<button class="btn red" id="ebX">🗑️ ${L("حذف", "Delete")}</button><span class="sp"></span>` : ""}<button class="btn ghost" onclick="closeDlg()">${L("إلغاء", "Cancel")}</button><button class="btn green" id="ebSv">💾 ${L("حفظ", "Save")}</button></div>`, "mid");
+    ${b0 && isAdmin() ? `<div class="card mt" style="margin-bottom:0"><h2>👥 ${L("مستخدمو الفرع وصلاحياتهم", "Branch users & permissions")} <span class="act"><button class="btn xs green" id="ebNU">➕ ${L("مستخدم جديد للفرع", "New branch user")}</button></span></h2>
+      <div class="tw"><table class="lines" style="width:100%"><thead><tr><th>${L("المستخدم", "User")}</th>${BR_UPERMS().map(x => `<th class="c" style="font-size:.8rem">${esc(x[1])}</th>`).join("")}<th></th></tr></thead><tbody id="ebU"></tbody></table></div>
+      <div class="row mt"><select id="ebAddU" class="fld" style="min-width:220px"></select><button class="btn xs ghost" id="ebAdd">🔗 ${L("ربط مستخدم موجود بالفرع", "Link existing user")}</button><span class="sp"></span><span class="note">${L("تُحفظ صلاحيات المستخدمين مع زر «حفظ»", "Saved with Save")}</span></div></div>` : ""}
+    <div class="foot">${b0 && !Store.list("breq").some(r => String(r.branch) === String(b.code)) ? `<button class="btn red" id="ebX">🗑️ ${L("حذف", "Delete")}</button><span class="sp"></span>` : ""}<button class="btn ghost" onclick="closeDlg()">${L("إلغاء", "Cancel")}</button><button class="btn green" id="ebSv">💾 ${L("حفظ", "Save")}</button></div>`, "wide");
+  // مستخدمو الفرع: نعدل نسخة من صلاحياتهم ثم نحفظ مع زر الحفظ
+  const brTag = "br:" + b.code, UE = new Map();
+  const uOf = e => UE.get(e) || (() => { const u = DB.users.find(x => x.email === e); const c = { ...u, perms: [...(u.perms || [])] }; UE.set(e, c); return c; })();
+  const linked = () => DB.users.map(u => UE.get(u.email) || u).filter(u => (u.perms || []).includes(brTag));
+  const drawU = () => {
+    if (!$("ebU")) return;
+    const L1 = linked();
+    $("ebU").innerHTML = L1.map(u => `<tr><td><b>${esc(u.full_name || u.email)}</b><br><small class="note ltr">${esc(u.email)}</small>${u.role === "admin" ? ` <span class="tag">${L("مدير", "admin")}</span>` : ""}</td>${BR_UPERMS().map(x => `<td class="c"><input type="checkbox" data-ue="${esc(u.email)}" data-up="${x[0]}" ${(u.perms || []).includes(x[0]) || u.role === "admin" ? "checked" : ""} ${u.role === "admin" ? "disabled" : ""}></td>`).join("")}<td><button class="btn xs red" data-uu="${esc(u.email)}" title="${L("فك الربط بالفرع", "Unlink")}">✕</button></td></tr>`).join("") || `<tr><td colspan="${BR_UPERMS().length + 2}" class="note">${L("لا يوجد مستخدمون مرتبطون بهذا الفرع", "No users linked")}</td></tr>`;
+    const free = DB.users.filter(u => u.role !== "admin" && !(uOf(u.email).perms || []).includes(brTag));
+    $("ebAddU").innerHTML = `<option value="">— ${L("اختر مستخدماً", "Choose user")} —</option>` + free.map(u => `<option value="${esc(u.email)}">${esc(u.full_name || u.email)}</option>`).join("");
+    $$("[data-ue]", d).forEach(c => c.onchange = () => { const u = uOf(c.dataset.ue), k = c.dataset.up; u.perms = u.perms.filter(x => x !== k); if (c.checked) u.perms.push(k); });
+    $$("[data-uu]", d).forEach(x => x.onclick = () => { const u = uOf(x.dataset.uu); u.perms = u.perms.filter(p => p !== brTag); drawU(); });
+  };
+  if ($("ebAdd")) {
+    $("ebAdd").onclick = () => { const e = $("ebAddU").value; if (!e) return; const u = uOf(e); const factory = (u.perms || []).some(p => /^v\./.test(p) && !["v.branch", "v.plist", "v.home"].includes(p));
+      u.perms = [...new Set([...u.perms, brTag, "v.branch", "v.plist", "b.items", "b.request", ...(factory ? [] : ["b.only"])])]; drawU(); };
+    $("ebNU").onclick = () => { closeDlg(); editUser(null, { perms: ["v.branch", "v.plist", "b.items", "b.request", "b.only", "x.export", "x.whatsapp", brTag] }); toast(L("أدخل اسم المستخدم وبريده — صلاحيات الفرع محددة مسبقاً", "Enter name & email — branch permissions are preset"), 5000); };
+    drawU();
+  }
   if ($("ebX")) $("ebX").onclick = async () => { if (!await ask(L("حذف الفرع؟", "Delete branch?"))) return; await Store.del("branches", b.code); await Store.log("delete", "branches", b.code, b.name); closeDlg(); route(true); };
   $("ebSv").onclick = async () => {
     const n = { ...b, id: b0 ? b.code : codeKey($("ebC").value), code: b0 ? b.code : codeKey($("ebC").value), name: $("ebN").value.trim(), region: $("ebR").value.trim(), phone: $("ebP").value.trim(), address: $("ebA").value.trim(), delivery: $("ebD").value.trim(), active: $("ebS").value === "1" };
     if (!n.code || !n.name) return toast(L("أدخل الكود والاسم", "Enter code and name"));
     if (!b0 && Store.get("branches", n.code)) return toast(L("الكود موجود", "Code exists"));
     await Store.put("branches", n); await Store.log(b0 ? "update" : "create", "branches", n.code, n.name);
+    for (const u of UE.values()) { const o = DB.users.find(x => x.email === u.email); if (o && JSON.stringify([...(o.perms || [])].sort()) !== JSON.stringify([...u.perms].sort())) { await Store.saveUser(u); await Store.log("update", "users", u.email, `${L("صلاحيات الفرع", "branch perms")} ${n.code}`); } }
     toast(L("✓ تم الحفظ", "✓ Saved")); closeDlg(); route(true);
+  };
+}
+
+// صلاحيات مستخدم الفرع التي تُدار من شاشة الفرع
+const BR_UPERMS = () => [["b.request", L("إنشاء طلبات تحويل", "Create transfers")], ["v.plist", L("قائمة الأسعار", "Price list")], ["b.items", L("الأصناف المتاحة", "Available items")], ["x.export", L("طباعة وتصدير", "Print / export")], ["x.whatsapp", L("واتساب", "WhatsApp")], ["b.only", L("مستخدم فرع فقط", "Branch-only")]];
+
+/* ============================ الأصناف المتاحة للفروع ============================ */
+VIEW_FN["branch/items"] = (m) => {
+  if (!(can("b.items") || can("b.manage") || isAdmin())) { m.innerHTML = `<div class="card empty">${L("غير مسموح", "Not allowed")}</div>`; return; }
+  const pm = typeof plPriceMap === "function" && typeof plCurrent === "function" && plCurrent() && can("v.plist") ? plPriceMap(plCurrent()) : new Map();
+  const rows = productsSorted().filter(p => p.active !== false).map(p => { const pr = pm.get ? pm.get(p.code) : null; return { code: p.code, add_code: p.add_code || "", name: p.name, pack: p.pack || "", grp: p.grp || "", unit: p.unit || "", whole: pr ? pr.whole : null, retail: pr ? pr.retail : null }; });
+  const cols = [{ k: "code", t: L("كود الصنف", "Item code"), f: r => `<code>${esc(r.code)}</code>` }, { k: "add_code", t: L("الكود الإضافي", "Extra code") }, { k: "name", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.name)}</span>` }, { k: "pack", t: L("العبوة", "Pack") }, { k: "grp", t: L("المجموعة", "Group") }];
+  if (pm.size) cols.push({ k: "whole", t: L("سعر الجملة", "Wholesale"), n: 1, d: 2 }, { k: "retail", t: L("سعر القطاعي", "Retail"), n: 1, d: 2 });
+  m.innerHTML = `<div class="card"><h2>📦 ${L("الأصناف المتاحة للطلب", "Items available to order")} <span class="tag">${rows.length}</span> ${exportBar("bit")}</h2>
+    <div class="toolbar"><input type="search" class="grow" id="biQ" placeholder="${L("🔍 بحث بالكود أو الاسم…", "🔍 Search code or name…")}">${can("b.request") ? `<button class="btn sm green" onclick="go('branch','new')">➕ ${L("طلب تحويل جديد", "New transfer request")}</button>` : ""}</div><div id="biT"></div></div>`;
+  const draw = () => { const q = arNorm($("biQ").value).toLowerCase(); mountTable($("biT"), cols, q ? rows.filter(r => arNorm(r.code + r.add_code + r.name + r.pack).toLowerCase().includes(q)) : rows); };
+  $("biQ").oninput = draw; draw();
+  wireExport(m, "bit", () => ({ title: L("الأصناف المتاحة للطلب", "Items available to order"), file: "Branch_Items", cols: cols.map(c => ({ ...c, f: null })), rows }));
+};
+
+/* ============================ إنشاء حسابات مسئولي الفروع دفعة واحدة ============================ */
+const BR_MGR_PERMS = code => ["v.branch", "v.plist", "b.items", "b.request", "b.only", "x.export", "x.whatsapp", "br:" + code];
+function brAccounts(pre) {
+  if (!isAdmin()) return toast(L("للمدير فقط", "Admins only"));
+  const B = branchesSorted().filter(b => b.active !== false);
+  const cur = code => DB.users.filter(u => (u.perms || []).includes("br:" + code));
+  const R = B.map(b => { const p = pre && pre.find(x => String(x.code) === String(b.code)); return { code: b.code, name: b.name, full_name: p ? p.full_name : "", email: p ? p.email : "", pass: p ? p.pass || "" : "" }; });
+  const d = openDlg(`👥 ${L("إنشاء حسابات مسئولي الفروع", "Create branch manager accounts")}`, `
+    <p class="note">${CLOUD ? L("اكتب اسم وبريد مسئول كل فرع. يُضاف الحساب بصلاحيات الفرع (طلبات التحويل، قائمة الأسعار، الأصناف) ولا يرى بيانات المصنع. بعدها يفتح المسئول الموقع ويضغط «أول دخول» ويكتب بريده وكلمة مرور جديدة.", "Enter each manager's name and email. They then use “First sign-in” to set a password.") : L("اكتب الاسم واسم المستخدم وكلمة المرور لكل فرع.", "Enter name, username and password per branch.")} ${L("الفروع التي لها مسئول بالفعل يظهر اسمه، ويمكن إضافة مسئول آخر.", "Existing managers are listed.")}</p>
+    <div class="row"><button class="btn xs ghost" id="baTpl">📥 ${L("ملف Excel لتعبئة البيانات", "Excel template")}</button><button class="btn xs ghost" id="baImp">📤 ${L("استيراد الملف", "Import file")}</button></div>
+    <div class="tw mt" style="max-height:58vh"><table class="lines" style="width:100%"><thead><tr><th>${L("كود", "Code")}</th><th>${L("الفرع", "Branch")}</th><th>${L("المسئول الحالي", "Current users")}</th><th>${L("اسم المسئول", "Manager name")}</th><th>${CLOUD ? L("البريد الإلكتروني", "Email") : L("اسم المستخدم", "Username")}</th>${CLOUD ? "" : `<th>${L("كلمة المرور", "Password")}</th>`}</tr></thead><tbody>
+    ${R.map((r, i) => `<tr><td><code>${esc(r.code)}</code></td><td><b>${esc(r.name)}</b></td><td><small>${esc(cur(r.code).map(u => u.full_name || u.email).join("، ") || "—")}</small></td><td><input data-ba="${i}" data-k="full_name" value="${esc(r.full_name)}" style="min-width:160px"></td><td><input class="ltr" data-ba="${i}" data-k="email" value="${esc(r.email)}" style="min-width:200px"></td>${CLOUD ? "" : `<td><input class="ltr" data-ba="${i}" data-k="pass" value="${esc(r.pass)}" style="width:110px"></td>`}</tr>`).join("")}</tbody></table></div>
+    <div class="foot"><span class="sp"></span><button class="btn ghost" onclick="closeDlg()">${L("إلغاء", "Cancel")}</button><button class="btn green" id="baSv">💾 ${L("إنشاء الحسابات", "Create accounts")}</button></div>`, "wide");
+  $$("[data-ba]", d).forEach(x => x.oninput = () => R[+x.dataset.ba][x.dataset.k] = x.value.trim());
+  $("baTpl").onclick = () => {
+    const aoa = [["كود الفرع\nBranch code", "الفرع\nBranch", "اسم المسئول\nManager name", CLOUD ? "البريد الإلكتروني\nEmail" : "اسم المستخدم\nUsername", ...(CLOUD ? [] : ["كلمة المرور\nPassword"])], ...R.map(r => [r.code, r.name, r.full_name, r.email, ...(CLOUD ? [] : [r.pass])])];
+    const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 12 }, { wch: 20 }, { wch: 28 }, { wch: 34 }, { wch: 14 }];
+    const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "مسئولو الفروع Managers"); XLSX.writeFile(wb, `Branch_Managers_${today()}.xlsx`);
+  };
+  $("baImp").onclick = async () => {
+    const f = await pickFile(".xlsx,.xls"); if (!f) return;
+    try { const wb = XLSX.read(await f.arrayBuffer()); const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" }).slice(1);
+      const P = rows.filter(r => String(r[0]).trim()).map(r => ({ code: codeKey(String(r[0]).trim()), full_name: String(r[2] || "").trim(), email: String(r[3] || "").trim().toLowerCase(), pass: String(r[4] || "").trim() }));
+      closeDlg(); brAccounts(P); toast(L(`✓ تمت قراءة ${P.filter(x => x.email).length} مسئول — راجع ثم اضغط «إنشاء الحسابات»`, "✓ Read — review then create"), 5000);
+    } catch (e) { toast("⚠ " + (e.message || e), 6000); }
+  };
+  $("baSv").onclick = async () => {
+    const todo = R.filter(r => r.email);
+    if (!todo.length) return toast(L("اكتب بيانات مسئول واحد على الأقل", "Enter at least one manager"));
+    const bad = todo.filter(r => !r.full_name || (CLOUD && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) || (!CLOUD && !DB.users.some(u => u.email === r.email.toLowerCase()) && r.pass.length < 3));
+    if (bad.length) return toast(L("راجع البيانات: ", "Check: ") + bad.map(r => r.name).join("، "), 6000);
+    let made = 0, upd = 0;
+    for (const r of todo) {
+      const email = r.email.toLowerCase(), ex = DB.users.find(u => u.email.toLowerCase() === email);
+      if (ex) { if (ex.role === "admin") continue; const n = { ...ex, perms: [...new Set([...(ex.perms || []), ...BR_MGR_PERMS(r.code)])] }; await Store.saveUser(n); upd++; }
+      else { const n = { email, full_name: r.full_name, role: "staff", perms: BR_MGR_PERMS(r.code), active: true, whatsapp: "" }; if (!CLOUD) n.pass = await sha256("pf:" + r.pass); await Store.saveUser(n); made++; }
+      await Store.log(ex ? "update" : "create", "users", email, `${L("مسئول فرع", "Branch manager")} ${r.code} ${r.name}`);
+    }
+    closeDlg(); route(true);
+    toast(L(`✓ تم إنشاء ${made} حساب وتحديث ${upd}`, `✓ ${made} created, ${upd} updated`) + (CLOUD ? " — " + L("يدخل كل مسئول من «أول دخول» بكلمة مرور جديدة", "each manager uses First sign-in") : ""), 7000);
   };
 }

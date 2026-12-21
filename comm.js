@@ -213,34 +213,34 @@ function commDocHtml(C) {
   const n2 = (v, b) => `<td class="cm-n">${v === "" || v == null ? "" : b ? `<b>${fmtM(v, 2)}</b>` : fmtM(v, 2)}</td>`;
   const held = `<td class="cm-held">${L("محجوز", "Held")}</td>`;
   const pdOf = g => g.ben.reduce((a, b) => a + b.paid, 0);
-  const rows = C.groups.map(g => `<tr class="cm-gh"><td colspan="5"><b>${esc(g.code || "")} • ${esc(g.name)}</b><span class="cm-gi">${L("المبيعات", "Sales")} ${fmtM(g.sales, 2)} • ${L("التحصيلات", "Collections")} ${fmtM(g.coll, 2)} • ${L("بدون الضريبة", "Net")} ${fmtM(g.net, 2)} • ${L("نسبة الفرع", "Rate")} ${fmtM(g.rate, 3)}%</span></td></tr>
-    ${g.ben.map(b => `<tr><td class="cm-bn">${esc(b.name)}${b.role ? ` <span class="cm-role r-${esc(b.role)}">${esc(roleName(b.role))}</span>` : ""}</td><td class="cm-c">${fmtM(b.pct, 3)}%</td>${n2(b.amt)}${n2(num(b.debt) || "")}${b.held ? held : n2(b.paid)}</tr>`).join("")}
-    ${g.unalloc > 0.004 ? `<tr class="cm-ua"><td class="cm-bn">${L("غير موزع (لا يدخل في الإجمالي)", "Unallocated (not in total)")}</td><td></td>${n2(g.unalloc)}<td></td><td></td></tr>` : ""}
-    ${g.note ? `<tr class="cm-ua"><td colspan="5">⚠ ${esc(g.note)}</td></tr>` : ""}
-    <tr class="cm-bt"><td>Σ ${L("إجمالي", "Total")} ${esc(g.name)}</td><td></td>${n2(g.alloc, 1)}<td></td>${n2(pdOf(g), 1)}</tr>`).join("");
-  const grows = C.glob.map(x => `<tr><td class="cm-bn">${esc(x.name)}</td><td class="cm-c" style="font-size:9px">${x.kind === "growth" ? L("من الزيادة عن المتوسط", "of growth") : L("من إجمالي التحصيلات", "of total")}</td>${n2(x.baseAmt)}<td class="cm-c">${fmtM(x.pct, 4)}%</td>${n2(x.amt)}${x.held ? held : n2(x.paid)}</tr>`).join("");
+  const rows = C.groups.map(g => `<tr class="cm-gh"><td><b>${esc(g.code || "")} • ${esc(g.name)}</b></td>${n2(g.sales)}${n2(g.coll)}${n2(g.net)}<td class="cm-c">${fmtM(g.rate, 3)}%</td><td></td><td></td><td></td><td></td></tr>
+    ${g.ben.map(b => `<tr><td class="cm-bn">${esc(b.name)}${b.role ? ` <span class="cm-role r-${esc(b.role)}">${esc(roleName(b.role))}</span>` : ""}</td><td></td><td></td><td></td><td></td><td class="cm-c">${fmtM(b.pct, 3)}%</td>${n2(b.amt)}${n2(num(b.debt) || "")}${b.held ? held : n2(b.paid)}</tr>`).join("")}
+    ${g.unalloc > 0.004 ? `<tr class="cm-ua"><td class="cm-bn" colspan="6">${L("غير موزع (لا يدخل في الإجمالي)", "Unallocated (not in total)")}</td>${n2(g.unalloc)}<td></td><td></td></tr>` : ""}
+    ${g.note ? `<tr class="cm-ua"><td colspan="9">⚠ ${esc(g.note)}</td></tr>` : ""}
+    <tr class="cm-bt"><td>Σ ${L("إجمالي", "Total")} ${esc(g.name)}</td><td colspan="5"></td>${n2(g.alloc, 1)}<td></td>${n2(pdOf(g), 1)}</tr>`).join("");
+  const grows = C.glob.map(x => `<tr><td class="cm-bn">${esc(x.name)}</td><td>${x.kind === "growth" ? L("من الزيادة عن متوسط التحصيلات", "of growth over baseline") : L("من إجمالي التحصيلات بدون الضريبة", "of total net collections")}</td>${n2(x.baseAmt)}<td class="cm-c">${fmtM(x.pct, 4)}%</td>${n2(x.amt)}${x.held ? held : n2(x.paid)}</tr>`).join("");
   const kpi = (ar, e, v, cls = "") => `<div class="${cls}"><span>${H(ar, e)}</span><b>${fmtM(v, 2)}</b></div>`;
   const st = (CST()[C.status || "draft"] || [])[1] || "";
+  const gPaid = C.glob.reduce((a, x) => a + x.paid, 0), bPaid = C.groups.reduce((a, g) => a + pdOf(g), 0);
   const html = docHtml(`${C.title || L("عمولة الأسمدة", "Fertilizer commission")} — ${monthLabel(C.month)}`, `
     <div class="cm-band"><div><b>${en ? "Fertilizer commission statement" : esc(C.title || "عمولة الأسمدة")}</b>${both ? `<span>Fertilizer commission statement</span>` : ""}</div><div class="cm-bm">${H("عن شهر", "Month")}<b>${esc(monthLabel(C.month))}</b><span>${esc(st)} • ${L("الضريبة", "VAT")} ${fmtM(C.vat)}%</span></div></div>
     <div class="cm-kpi">${kpi("إجمالي المبيعات", "Total sales", T.sales)}${kpi("إجمالي التحصيلات", "Total collections", T.coll)}${kpi("التحصيلات بدون الضريبة", "Net collections", T.net)}${kpi("إجمالي العمولة", "Total commission", T.comm, "k-c")}${kpi("المصروف", "Paid", T.paid, "k-p")}${kpi("محجوز", "Held", T.held, "k-h")}</div>
-    <div class="cm-cols">
-      <div><div class="cm-h">${H("عمولة الفروع", "Branch commissions")}</div>
-        <table class="cm-d"><thead><tr><th>${H("المستفيد", "Beneficiary")}</th><th>${H("النسبة", "Share")}</th><th>${H("العمولة", "Commission")}</th><th>${H("مديونية +90", "Debt 90+")}</th><th>${H("المصروف", "Paid")}</th></tr></thead><tbody>${rows}
-        <tr class="cm-tt"><td>${L("إجمالي الفروع", "Branches total")}</td><td></td>${n2(T.branchComm, 1)}<td></td>${n2(C.groups.reduce((a, g) => a + pdOf(g), 0), 1)}</tr></tbody></table></div>
-      <div>
-        ${C.glob.length ? `<div class="cm-h">${H("عمولات على إجمالي الفروع", "Commissions on all branches")}</div>
-        <table class="cm-d"><thead><tr><th>${H("المستفيد", "Beneficiary")}</th><th>${H("الطريقة", "Method")}</th><th>${H("الأساس", "Base")}</th><th>${H("النسبة", "Rate")}</th><th>${H("العمولة", "Commission")}</th><th>${H("المصروف", "Paid")}</th></tr></thead><tbody>${grows}
-        <tr class="cm-bt"><td colspan="4">Σ ${L("الإجمالي", "Total")}</td>${n2(T.globComm, 1)}${n2(C.glob.reduce((a, x) => a + x.paid, 0), 1)}</tr></tbody></table>` : ""}
-        <div class="cm-h">${H("إجمالي كل فرع", "Total per branch")}</div>
-        <table class="cm-d"><thead><tr><th>${H("الفرع", "Branch")}</th><th>${H("بدون الضريبة", "Net of VAT")}</th><th>${H("العمولة", "Commission")}</th><th>${H("المصروف", "Paid")}</th><th>${H("محجوز", "Held")}</th></tr></thead><tbody>
-          ${C.groups.map(g => { const pd = pdOf(g); return `<tr><td class="cm-bn">${esc(g.code || "")} • ${esc(g.name)}</td>${n2(g.net)}${n2(g.alloc)}${n2(pd)}${n2(Math.abs(g.alloc - pd) < 0.015 ? "" : r2(g.alloc - pd))}</tr>`; }).join("")}
-          ${C.glob.length ? `<tr><td class="cm-bn">${L("عمولات على الإجمالي", "General commissions")}</td><td></td>${n2(T.globComm)}${n2(C.glob.reduce((a, x) => a + x.paid, 0))}${n2(Math.abs(T.globComm - C.glob.reduce((a, x) => a + x.paid, 0)) < 0.015 ? "" : r2(T.globComm - C.glob.reduce((a, x) => a + x.paid, 0)))}</tr>` : ""}
-          <tr class="cm-tt"><td>${L("الإجمالي", "Total")}</td>${n2(T.net, 1)}${n2(T.comm, 1)}${n2(T.paid, 1)}${n2(T.held, 1)}</tr></tbody></table>
-        <div class="cm-sum">${L("تم احتساب عمولة", "Commission calculated")} <b>${fmtM(T.comm, 2)}</b> ${L("عن تحصيلات بدون الضريبة", "on net collections of")} <b>${fmtM(T.net, 2)}</b>${T.unalloc > 0.004 ? `<br><small>${L("غير موزع (لا يدخل في الإجمالي)", "Unallocated (not in total)")}: ${fmtM(T.unalloc, 2)}</small>` : ""}${num(C.baseline) ? `<br><small>${esc(C.baseline_label || L("متوسط التحصيلات الأساسي", "Baseline"))}: ${fmtM(C.baseline, 2)} • ${L("الزيادة عن المتوسط", "Growth")}: ${fmtM(T.growth, 2)}</small>` : ""}</div>
-        ${C.notes ? `<div class="cm-sum" style="background:#f6f9f9;text-align:start"><b>${L("ملاحظات", "Notes")}:</b> ${esc(C.notes)}</div>` : ""}
-      </div>
+    <div class="cm-h">${H("أولاً: عمولة الفروع", "1. Branch commissions")}</div>
+    <table class="cm-d"><thead><tr><th style="width:24%">${H("الفرع / المستفيد", "Branch / beneficiary")}</th><th>${H("المبيعات", "Sales")}</th><th>${H("التحصيلات", "Collections")}</th><th>${H("بدون الضريبة", "Net of VAT")}</th><th>${H("نسبة الفرع", "Branch rate")}</th><th>${H("نصيب المستفيد", "Share")}</th><th>${H("العمولة", "Commission")}</th><th>${H("مديونية +90", "Debt 90+")}</th><th>${H("المصروف", "Paid")}</th></tr></thead><tbody>${rows}
+      <tr class="cm-tt"><td>${L("إجمالي عمولة الفروع", "Total branch commissions")}</td>${n2(T.sales, 1)}${n2(T.coll, 1)}${n2(T.net, 1)}<td></td><td></td>${n2(T.branchComm, 1)}<td></td>${n2(bPaid, 1)}</tr></tbody></table>
+    ${C.glob.length ? `<div class="cm-h">${H("ثانياً: عمولات على إجمالي الفروع", "2. Commissions on all branches")}</div>
+    <table class="cm-d"><thead><tr><th style="width:24%">${H("المستفيد", "Beneficiary")}</th><th>${H("الطريقة", "Method")}</th><th>${H("الأساس", "Base")}</th><th>${H("النسبة", "Rate")}</th><th>${H("العمولة", "Commission")}</th><th>${H("المصروف", "Paid")}</th></tr></thead><tbody>${grows}
+      <tr class="cm-tt"><td colspan="4">${L("إجمالي العمولات العامة", "Total general commissions")}</td>${n2(T.globComm, 1)}${n2(gPaid, 1)}</tr></tbody></table>` : ""}
+    <div class="cm-fin">
+      <table class="cm-d"><tbody>
+        <tr><td>${L("عمولة الفروع", "Branch commissions")}</td>${n2(T.branchComm)}<td>${L("العمولات العامة", "General commissions")}</td>${n2(T.globComm)}</tr>
+        <tr class="cm-tt"><td>${L("إجمالي العمولة عن الشهر", "Total commission for the month")}</td>${n2(T.comm, 1)}<td>${L("إجمالي المصروف", "Total paid")}</td>${n2(T.paid, 1)}</tr>
+        <tr><td>${L("محجوز (لا يصرف)", "Held (not paid)")}</td>${n2(T.held)}<td>${L("غير موزع (لا يدخل في الإجمالي)", "Unallocated (not in total)")}</td>${n2(T.unalloc)}</tr>
+        ${num(C.baseline) ? `<tr><td>${esc(C.baseline_label || L("متوسط التحصيلات الأساسي", "Baseline"))}</td>${n2(C.baseline)}<td>${L("الزيادة عن المتوسط", "Growth over baseline")}</td>${n2(T.growth)}</tr>` : ""}
+      </tbody></table>
+      <div class="cm-sum">${L("تم احتساب عمولة", "Commission calculated")} <b>${fmtM(T.comm, 2)}</b><br>${L("عن تحصيلات بدون الضريبة", "on net collections of")} <b>${fmtM(T.net, 2)}</b><br>${L("المصروف", "Paid")} <b>${fmtM(T.paid, 2)}</b> • ${L("المحجوز", "Held")} <b>${fmtM(T.held, 2)}</b></div>
     </div>
+    ${C.notes ? `<div class="cm-sum" style="background:#f6f9f9;text-align:start"><b>${L("ملاحظات", "Notes")}:</b> ${esc(C.notes)}</div>` : ""}
     <div class="sig cm-sig">${C.prepared_by || C.created_by_name ? sigCell(L("إعداد المحاسب", "Prepared by accountant"), C.prepared_by || C.created_by_name, C.prepared_email || C.created_by) : `<div>${L("إعداد المحاسب", "Prepared by accountant")}<br>&nbsp;</div>`}${C.reviewed_by ? sigCell(L("المراجعة", "Reviewed by"), C.reviewed_by, C.reviewed_email) : `<div>${L("المراجعة", "Reviewed by")}<br>&nbsp;</div>`}${C.approved_by ? sigCell(L("المدير العام", "General manager"), C.approved_by, C.approved_email) : `<div>${L("المدير العام", "General manager")}<br>&nbsp;</div>`}</div>`, { no: C.month, sub: today() });
   return html.replace('<div class="doc"', '<div class="doc cm1" data-fit="1"');
 }
