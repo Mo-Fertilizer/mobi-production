@@ -525,3 +525,5 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .vtbl .vin { width: 100%; min-width: 90px; padding: 5px 8px; border: 1px solid #cfe6d6; border-radius: 6px; background: #fbfefc; } .vtbl tr.vbr td { background: #e7f4eb; color: #1E5B3A; }
 .vtbl tfoot td { background: #1E5B3A; color: #fff; padding: 8px; }
 .doc.ivdoc .iv-var tr.alt td { background: #EEF7F1; }
+.doc.ivdoc .iv-t td.nm .u { direction: rtl; text-align: start; font-size: 8.5px; color: #4E6B58; margin-top: 3px; font-family: Tajawal, sans-serif; }
+.doc.ivdoc .iv-t th.nmh { width: 24%; }

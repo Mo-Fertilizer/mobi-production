@@ -63,6 +63,14 @@ function invSys(ln) {
   if (ln.kind === "fg" && ln.uname === "لتر") { const p = Store.get("products", ln.item); return p ? round(litersOf(p, bal), 3) : bal; }
   return round(bal, 3);
 }
+// ترتيب الأصناف مثل المتكامل: ترتيب ظهورها في آخر ملف أرصدة مستورد من المتكامل، وإلا بالكود؛ وفي مخزن 12 أصناف «حبة» في النهاية
+function invSortLines(lines, store) {
+  const ord = new Map(Store.list("erp_bal").filter(e => String(e.store) === String(store) && e.ord != null).map(e => [String(e.item), num(e.ord)]));
+  const pc = ln => String(store) !== String(S().store_fg || "11") && ln.uname === "حبة" ? 1 : 0;
+  return lines.map((ln, i) => [ln, i]).sort(([a, i], [b, j]) => (a.extra ? 1 : 0) - (b.extra ? 1 : 0) || pc(a) - pc(b) || (ord.get(String(a.item)) ?? 1e9) - (ord.get(String(b.item)) ?? 1e9) || String(a.item).localeCompare(String(b.item), "en", { numeric: false }) || i - j).map(x => x[0]);
+}
+const invSec = ln => { if (ln.kind === "fg") { const p = Store.get("products", ln.item); return String((p && p.grp) || ln.grp || "").toUpperCase(); } const t = ln.typ || (Store.get("materials", ln.item) || {}).typ; return t === "pack" ? "PACKING" : t === "raw" ? "RAW MATERIAL" : String(t || "").toUpperCase(); };
+const invUnitLine = ln => `${L("الوحدة", "Unit")}: ${ln.uname || "—"}${ln.ucode ? ` (${ln.ucode})` : ""} • ${invSec(ln) || "—"}`;
 function invItems(store, cfg) {
   if (String(store) === String(S().store_fg || "11")) return productsSorted().filter(p => p.active !== false && String(p.store || S().store_fg) === String(store)).map(p => ({ kind: "fg", item: p.code, name: p.name, add_code: p.add_code || addCodeOf(p.code), unit: p.unit, pack: p.pack, grp: p.grp }));
   return Store.list("materials").filter(m => m.active !== false && String(m.store || S().store_raw) === String(store)).sort((a, b) => String(a.typ).localeCompare(String(b.typ)) || String(a.code).localeCompare(String(b.code))).map(m => ({ kind: "raw", item: m.code, name: m.name, add_code: addCodeOf(m.code), unit: m.unit, typ: m.typ }));
@@ -72,7 +80,7 @@ async function invCreate(o) {
   const n = await Store.next(`inv-${br}-${o.store}-${yr}`), no = `INV-${br}-${o.store}-${yr}-${String(n).padStart(2, "0")}`;
   // الرصيد الدفتري متاح في الموقع لمخازن المصنع (فرع الرياض) فقط
   const book = br === invFactoryBr();
-  const lines = invItems(o.store, cfg).map(it => { const b = invBaseUnit(it, cfg), ln = { ...it, ...b, rows: [] }; ln.sys = book ? invSys(ln) : null; return ln; });
+  const lines = invSortLines(invItems(o.store, cfg).map(it => { const b = invBaseUnit(it, cfg), ln = { ...it, ...b, rows: [] }; ln.sys = book ? invSys(ln) : null; return ln; }), o.store);
   const r = { id: no, no, seq: n, branch: br, branch_name: invBrName(br), store: String(o.store), date: o.date || "", kind: o.kind || "year", fy: o.fy || yr, status: "draft", rows: cfg.rows, book, units: (cfg.st[o.store] || INV_ST0[o.store] || INV_ST0["12"]).slice(),
     keeper: o.keeper ?? invKeeper(cfg, br, o.store), chair: o.chair ?? cfg.chair, m1: o.m1 ?? cfg.m1, m2: o.m2 ?? cfg.m2, notes: o.notes || "", lines, created_by: me.email, created_by_name: me.full_name, at: nowIso(), history: [{ st: "draft", at: nowIso(), by: me.full_name }] };
   await Store.put("inv", r); Store.log("create", "inv", no, `${lines.length} items`); return r;
@@ -80,7 +88,7 @@ async function invCreate(o) {
 // إجمالي المعدود بالوحدة الأساسية لكل صنف + الفرق
 function invCalc(r, cfg) {
   cfg = cfg || invCfg();
-  return r.lines.map(ln => {
+  return invSortLines(r.lines, r.store).map(ln => {
     let tot = 0, bad = false, any = false; const byU = {};
     (ln.rows || []).forEach(x => Object.entries(x.q || {}).forEach(([c, v]) => { if (v === "" || v == null) return; any = true; v = num(v); byU[c] = (byU[c] || 0) + v; const b = invToBase(ln, c, v, cfg); if (b == null) bad = true; else tot += b; }));
     const counted = any ? round(tot, 3) : null, sys = ln.sys == null || ln.sys === "" ? null : num(ln.sys);
@@ -221,14 +229,33 @@ async function xlsxStyled() {
   window.XLSXS = window.XLSX && window.XLSX !== prev ? window.XLSX : null; window.XLSX = prev;
   return window.XLSXS || prev;
 }
-const INV_HEAD = ["م\n#", "كود الصنف\nItem code", "اسم الصنف\nItem name", "الوحدة\nUnit", "كود الوحدة\nUnit code", "رقم الباتش\nBatch no", "تاريخ الصلاحية\nExpiry date"];
+const INV_HEAD = ["م\n#", "كود الصنف\nItem code", "اسم الصنف\nItem name", "رقم الباتش\nBatch no", "تاريخ الصلاحية\nExpiry date"];
 const INV_DOTS_D = "......... / ......... / .........";
 const INV_G = { dark: "1E5B3A", mid: "2E7D4F", light: "DCEFE2", faint: "EEF7F1", line: "9DBFA9", hair: "C9DDD0" };
 async function invXlsx(r, result) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const X = await xlsxStyled(), wb = X.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] };
-  const { ws, name } = invSheet(X, r, result); X.utils.book_append_sheet(wb, ws, name);
-  X.writeFile(wb, `${result ? "Count_Result" : "Count_Sheet"}_${r.no}.xlsx`); Store.log("export", "inv", r.no, result ? "result xlsx" : "sheet xlsx");
+  const X = await xlsxStyled();
+  await invWriteBook(X, [invSheet(X, r, result)], `${result ? "Count_Result" : "Count_Sheet"}_${r.no}.xlsx`); Store.log("export", "inv", r.no, result ? "result xlsx" : "sheet xlsx");
+}
+// كتابة ملف Excel مع إعداد الصفحة: أفقي A4، هوامش 0.5 سم ورأس/تذييل 0.8 سم، توسيط أفقي، احتواء العرض في صفحة، تكرار العناوين، فواصل الصفحات
+async function invWriteBook(X, sheets, fname) {
+  const wb = X.utils.book_new(); wb.Workbook = { Views: sheets.map(() => ({ RTL: true })), Names: [] };
+  sheets.forEach((sh, i) => { X.utils.book_append_sheet(wb, sh.ws, sh.name); wb.Workbook.Names.push({ Name: "_xlnm.Print_Titles", Sheet: i, Ref: `'${sh.name.replace(/'/g, "''")}'!$${sh.titles[0] + 1}:$${sh.titles[1] + 1}` }); });
+  let data = X.write(wb, { type: "array", bookType: "xlsx" });
+  try {
+    const C = X.CFB, z = C.read(new Uint8Array(data), { type: "buffer" });
+    sheets.forEach((sh, i) => {
+      const e = C.find(z, `/xl/worksheets/sheet${i + 1}.xml`); if (!e) return;
+      let x = new TextDecoder().decode(e.content);
+      const pr = '<pageSetUpPr fitToPage="1"/>';
+      if (/<sheetPr\b[^>]*\/>/.test(x)) x = x.replace(/<sheetPr\b([^>]*)\/>/, `<sheetPr$1>${pr}</sheetPr>`); else if (/<sheetPr\b[^>]*>/.test(x)) x = x.replace(/<sheetPr\b([^>]*)>/, `<sheetPr$1>${pr}`); else x = x.replace(/(<worksheet\b[^>]*>)/, `$1<sheetPr>${pr}</sheetPr>`);
+      const brk = sh.breaks.length ? `<rowBreaks count="${sh.breaks.length}" manualBreakCount="${sh.breaks.length}">${sh.breaks.map(b => `<brk id="${b}" max="16383" man="1"/>`).join("")}</rowBreaks>` : "";
+      x = x.replace(/<pageMargins\b[^>]*\/>/, m => `<printOptions horizontalCentered="1"/>${m}<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${brk}`);
+      e.content = new TextEncoder().encode(x);
+    });
+    data = C.write(z, { fileType: "zip", type: "array", compression: true });
+  } catch (err) { console.warn("page setup skipped", err); }
+  download(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fname);
 }
 function invSheet(X, r, result) {
   const cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), s = S();
@@ -257,24 +284,24 @@ function invSheet(X, r, result) {
     const rs = Math.max(r.rows || 3, (cl.rows || []).length), start = aoa.length; n++;
     for (let i = 0; i < rs; i++) {
       const x = (cl.rows || [])[i] || {};
-      aoa.push([i === 0 ? n : "", i === 0 ? String(cl.item) : "", i === 0 ? cl.name : "", i === 0 ? cl.uname : "", i === 0 ? String(cl.ucode || "") : "", x.batch || "", x.exp || "", ...us.map(u => x.q && x.q[u.code] != null && x.q[u.code] !== "" ? num(x.q[u.code]) : ""),
+      aoa.push([i === 0 ? n : "", i === 0 ? String(cl.item) : "", i === 0 ? cl.name : i === 1 ? invUnitLine(cl) : "", x.batch || "", x.exp || "", ...us.map(u => x.q && x.q[u.code] != null && x.q[u.code] !== "" ? num(x.q[u.code]) : ""),
         ...(result ? (i === 0 ? [cl.counted == null ? "" : cl.counted, cl.sys == null ? "—" : num(cl.sys), cl.diff == null ? "" : cl.diff] : ["", "", ""]) : []), x.note || ""]);
     }
     blocks.push([start, aoa.length - 1, n]);
   });
   const xs = aoa.length; aoa.push(["أصناف موجودة فعلياً وغير مدرجة بالكشف / Items found but not listed"]);
-  for (let i = 0; i < (cfg.extra || 0); i++) aoa.push([++n, "", "", "", "", "", "", ...us.map(() => ""), ...(result ? ["", "", ""] : []), ""]);
+  for (let i = 0; i < (cfg.extra || 0); i++) aoa.push([++n, "", "", "", "", ...us.map(() => ""), ...(result ? ["", "", ""] : []), ""]);
   aoa.push([]); const sg = aoa.length;
   const sq = [[0, 2], [3, 5], [6, Math.max(6, Math.floor((6 + last) / 2))], [Math.max(7, Math.floor((6 + last) / 2) + 1), last]];
   const sgRow = v => { const a = blank(); sq.forEach((q, k) => a[q[0]] = v[k]); return a; };
   aoa.push(sgRow(["رئيس لجنة الجرد / Chair", "عضو اللجنة / Member", "عضو اللجنة / Member", "أمين المستودع / Store keeper"]), sgRow([r.chair, r.m1, r.m2, r.keeper].map(x => `الاسم / Name: ${x || "...................................."}`)), sgRow(Array(4).fill("التوقيع / Signature: ...................................")));
   const ws = X.utils.aoa_to_sheet(aoa);
-  for (let R = H + 1; R < aoa.length; R++) [1, 4].forEach(c => { const a = X.utils.encode_cell({ r: R, c }); if (ws[a] && ws[a].v !== "") ws[a] = { t: "s", v: String(ws[a].v) }; });
+  for (let R = H + 1; R < aoa.length; R++) [1].forEach(c => { const a = X.utils.encode_cell({ r: R, c }); if (ws[a] && ws[a].v !== "") ws[a] = { t: "s", v: String(ws[a].v) }; });
   const mg = (r0, c0, r1, c1) => { if (r1 > r0 || c1 > c0) (ws["!merges"] = ws["!merges"] || []).push({ s: { r: r0, c: c0 }, e: { r: r1, c: c1 } }); };
   [0, 1, 2, 3, IS, BAND, xs].forEach(R => mg(R, 0, R, last));
   for (let k = 0; k < 4; k++) g.forEach(([a, b]) => mg(I0 + k, a, I0 + k, b));
   [sg, sg + 1, sg + 2].forEach(R => sq.forEach(([a, b]) => mg(R, a, R, b)));
-  blocks.forEach(([a, b]) => { [0, 1, 2, 3, 4].forEach(c => mg(a, c, b, c)); if (result) [0, 1, 2].forEach(k => mg(a, INV_HEAD.length + us.length + k, b, INV_HEAD.length + us.length + k)); });
+  blocks.forEach(([a, b]) => { [0, 1].forEach(c => mg(a, c, b, c)); if (b > a + 1) mg(a + 1, 2, b, 2); if (result) [0, 1, 2].forEach(k => mg(a, INV_HEAD.length + us.length + k, b, INV_HEAD.length + us.length + k)); });
   const G = INV_G, bd = (w = "thin", c = G.line) => ({ style: w, color: { rgb: c } }), B = { top: bd(), bottom: bd(), left: bd(), right: bd() }, F = "Tajawal", BOX = { top: bd("medium", G.dark), bottom: bd("medium", G.dark), left: bd("medium", G.dark), right: bd("medium", G.dark) };
   const st = (R, C, o) => { const a = X.utils.encode_cell({ r: R, c: C }); ws[a] = ws[a] || { t: "s", v: "" }; ws[a].s = o; };
   const lblC = new Set([g[0][0], g[0][1], g[2][0], g[2][1], g[4][0], g[4][1]].flatMap((c, i, A) => i % 2 ? [] : Array.from({ length: A[i + 1] - c + 1 }, (_, k) => c + k)));
@@ -294,12 +321,19 @@ function invSheet(X, r, result) {
   const q0 = INV_HEAD.length, q1 = q0 + us.length - 1 + (result ? 3 : 0);
   const body = (R, end, alt) => { for (let C = 0; C <= last; C++) st(R, C, { font: { name: F, sz: C === 2 ? 9 : 10, bold: C <= 1 }, alignment: { horizontal: C === 2 ? "left" : "center", vertical: "center", wrapText: C === 2 || C === last }, numFmt: C >= q0 && C <= q1 ? "#,##0.###" : undefined,
     fill: alt ? { fgColor: { rgb: G.faint } } : undefined, border: { top: bd("hair", G.hair), left: bd("thin", G.line), right: bd("thin", G.line), bottom: end ? bd("medium", G.mid) : bd("hair", G.hair) } }); };
-  blocks.forEach(([a, b, k]) => { for (let R = a; R <= b; R++) body(R, R === b, k % 2 === 0); });
+  blocks.forEach(([a, b, k]) => { for (let R = a; R <= b; R++) body(R, R === b, k % 2 === 0); if (b > a) st(a + 1, 2, { font: { name: F, sz: 8.5, color: { rgb: "4E6B58" } }, alignment: { horizontal: "left", vertical: "top", wrapText: true }, fill: k % 2 === 0 ? { fgColor: { rgb: G.faint } } : undefined, border: { left: bd("thin", G.line), right: bd("thin", G.line), bottom: b === a + 1 ? bd("medium", G.mid) : undefined } }); });
   for (let R = xs + 1; R <= xs + (cfg.extra || 0); R++) body(R, true, (R - xs) % 2 === 0);
-  ws["!cols"] = [{ wch: 5 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 7 }, { wch: 15 }, { wch: 14 }, ...us.map(() => ({ wch: 10 })), ...(result ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }] : []), { wch: 24 }];
+  ws["!cols"] = [{ wch: 5 }, { wch: 14 }, { wch: 30 }, { wch: 15 }, { wch: 13 }, ...us.map(() => ({ wch: 11 })), ...(result ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }] : []), { wch: 24 }];
   ws["!rows"] = []; ws["!rows"][1] = { hpt: 30 }; ws["!rows"][2] = { hpt: 22 }; ws["!rows"][3] = { hpt: 66 }; for (let k = 0; k < 4; k++) ws["!rows"][I0 + k] = { hpt: 32 };
-  ws["!rows"][IS] = { hpt: 15 * (cfg.steps.length + 1) }; ws["!rows"][BAND] = { hpt: 22 }; ws["!rows"][H] = { hpt: 32 }; blocks.forEach(([a, b]) => { for (let R = a; R <= b; R++) ws["!rows"][R] = { hpt: 20 }; }); ws["!rows"][sg + 1] = { hpt: 40 }; ws["!rows"][sg + 2] = { hpt: 52 };
-  return { ws, name: `${br}-${r.store} ${invBrName(br)}`.replace(/[\\/?*\[\]:]/g, "").slice(0, 31) };
+  ws["!rows"][IS] = { hpt: 17 * (cfg.steps.length + 1) + 8 }; ws["!rows"][BAND] = { hpt: 22 }; ws["!rows"][H] = { hpt: 32 }; blocks.forEach(([a, b]) => { for (let R = a; R <= b; R++) ws["!rows"][R] = { hpt: 20 }; }); ws["!rows"][sg + 1] = { hpt: 40 }; ws["!rows"][sg + 2] = { hpt: 52 };
+  // إعداد الطباعة: فواصل صفحات قبل الصنف الذي لا يسع (حتى لا ينقسم الصنف بين صفحتين)، وتكرار صفي العناوين أعلى كل صفحة
+  ws["!margins"] = { left: 0.197, right: 0.197, top: 0.197, bottom: 0.197, header: 0.315, footer: 0.315 };
+  const pxW = ws["!cols"].reduce((a, c) => a + (c.wch * 7 + 5) * 0.75, 0), sc = Math.min(1, 813 / pxW) * 0.97, pageH = 567 / sc;
+  const hOf = R => (ws["!rows"][R] && ws["!rows"][R].hpt) || 15, titleH = hOf(H - 1) + hOf(H), breaks = [];
+  const units = [[0, H], ...blocks.map(([a, b]) => [a, b]), [xs, xs + (cfg.extra || 0)], [sg - 1, sg + 2]];
+  let used = 0;
+  units.forEach(([a, b], k) => { let h = 0; for (let R = a; R <= b; R++) h += hOf(R); if (k && used + h > pageH) { breaks.push(a); used = titleH; } used += h; });
+  return { ws, name: `${br}-${r.store} ${invBrName(br)}`.replace(/[\\/?*\[\]:]/g, "").slice(0, 31), titles: [H - 1, H], breaks };
 }
 
 /* ---------- الاستيراد بعد التكملة ---------- */
@@ -368,7 +402,7 @@ function invPages(r, result) {
   if (cfg.extra) pages.push(null); // صفحة الأصناف الإضافية
   const kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)), N = pages.length, dtx = r.date || "........ / ........ / ........";
   const sig = `<table class="iv-sig"><tr>${[L("رئيس لجنة الجرد", "Committee chair"), L("عضو اللجنة", "Member"), L("عضو اللجنة", "Member"), L("أمين المستودع", "Store keeper")].map(x => `<th>${esc(x)}</th>`).join("")}</tr><tr>${[r.chair, r.m1, r.m2, r.keeper].map(x => `<td><div class="ln"><small>${L("الاسم", "Name")}:</small> <b>${esc(x || "")}</b></div><div class="ln sg"><small>${L("التوقيع", "Signature")}:</small></div></td>`).join("")}</tr></table>`;
-  const head = `<thead><tr><th rowspan="2">${L("م", "#")}</th><th rowspan="2">${L("كود الصنف", "Item code")}</th><th rowspan="2" class="nmh">${L("اسم الصنف", "Item name")}</th><th rowspan="2">${L("الوحدة", "Unit")}</th><th rowspan="2" class="bth">${L("رقم الباتش", "Batch")}</th><th rowspan="2" class="bth">${L("الصلاحية", "Expiry")}</th>${us.map(u => `<th class="uc">${esc(u.code)}</th>`).join("")}${result ? `<th rowspan="2">${L("الفعلي", "Counted")}</th><th rowspan="2">${L("الدفتري", "Book")}</th><th rowspan="2">${L("الفرق", "Var.")}</th>` : ""}<th rowspan="2">${L("ملاحظات", "Notes")}</th></tr><tr>${us.map(u => `<th>${esc(L(u.name, u.en || u.name))}</th>`).join("")}</tr></thead>`;
+  const head = `<thead><tr><th rowspan="2">${L("م", "#")}</th><th rowspan="2">${L("كود الصنف", "Item code")}</th><th rowspan="2" class="nmh">${L("اسم الصنف", "Item name")}</th><th rowspan="2" class="bth">${L("رقم الباتش", "Batch")}</th><th rowspan="2" class="bth">${L("الصلاحية", "Expiry")}</th>${us.map(u => `<th class="uc">${esc(u.code)}</th>`).join("")}${result ? `<th rowspan="2">${L("الفعلي", "Counted")}</th><th rowspan="2">${L("الدفتري", "Book")}</th><th rowspan="2">${L("الفرق", "Var.")}</th>` : ""}<th rowspan="2">${L("ملاحظات", "Notes")}</th></tr><tr>${us.map(u => `<th>${esc(L(u.name, u.en || u.name))}</th>`).join("")}</tr></thead>`;
   let n = 0;
   return pages.map((pg, pi) => {
     let body = "";
@@ -376,12 +410,12 @@ function invPages(r, result) {
       const rs = Math.max(r.rows || 3, (cl.rows || []).length); n++; const alt = n % 2 === 0 ? " alt" : "";
       for (let i = 0; i < rs; i++) {
         const x = (cl.rows || [])[i] || {};
-        body += `<tr class="${i === rs - 1 ? "end" : ""}${alt}">${i === 0 ? `<td rowspan="${rs}" class="c"><b>${n}</b></td><td rowspan="${rs}" class="cd"><b>${esc(cl.item)}</b></td><td rowspan="${rs}" class="nm">${esc(cl.name)}</td><td rowspan="${rs}" class="c">${esc(cl.uname)}<br><small>${esc(cl.ucode)}</small></td>` : ""}
+        body += `<tr class="${i === rs - 1 ? "end" : ""}${alt}">${i === 0 ? `<td rowspan="${rs}" class="c"><b>${n}</b></td><td rowspan="${rs}" class="cd"><b>${esc(cl.item)}</b></td><td rowspan="${rs}" class="nm">${esc(cl.name)}<div class="u">${esc(invUnitLine(cl))}</div></td>` : ""}
           <td class="cd">${esc(x.batch || "")}</td><td class="c">${esc(x.exp || "")}</td>${us.map(u => `<td class="q">${x.q && x.q[u.code] != null && x.q[u.code] !== "" ? invQ(x.q[u.code]) : ""}</td>`).join("")}
           ${result ? (i === 0 ? `<td rowspan="${rs}" class="q"><b>${cl.counted == null ? "—" : fmt(cl.counted, 2)}</b></td><td rowspan="${rs}" class="q">${cl.sys == null ? "—" : fmt(cl.sys, 2)}</td><td rowspan="${rs}" class="q ${cl.diff < -0.0005 ? "neg" : cl.diff > 0.0005 ? "pos" : ""}">${cl.diff == null ? "—" : fmt(cl.diff, 2)}</td>` : "") : ""}<td class="nt">${esc(x.note || "")}</td></tr>`;
       }
     });
-    else for (let i = 0; i < cfg.extra; i++) body += `<tr class="end${i % 2 ? " alt" : ""}"><td class="c"><b>${++n}</b></td><td></td><td></td><td></td><td></td><td></td>${us.map(() => "<td></td>").join("")}${result ? "<td></td><td></td><td></td>" : ""}<td></td></tr>`;
+    else for (let i = 0; i < cfg.extra; i++) body += `<tr class="end${i % 2 ? " alt" : ""}"><td class="c"><b>${++n}</b></td><td></td><td></td><td></td><td></td>${us.map(() => "<td></td>").join("")}${result ? "<td></td><td></td><td></td>" : ""}<td></td></tr>`;
     const first = pi === 0;
     const intro = first ? `<div class="iv-intro">${esc(`إنه في يوم ............ الموافق ${r.date || "...... / ...... / ......"}م، اجتمعت لجنة الجرد ب${brT} وبحضور أمين المستودع لإجراء الجرد الفعلي لأصناف المستودع (${r.store}) — ${sn}، وحصرها وعدّها بوحدات العدّ المعتمدة وتسجيل أرقام الباتشات وتواريخ الصلاحية، تمهيداً لمطابقتها مع الأرصدة الدفترية بالنظام وإثبات الفروقات إن وُجدت.`)}</div>
       <table class="iv-info"><tr><th>${L("رقم الجرد", "Count no")}</th><td>${esc(r.no)}</td><th>${L("الفرع", "Branch")}</th><td>${esc(r.branch || invFactoryBr())} • ${esc(invBrName(r.branch || invFactoryBr()))}</td><th>${L("نوع الجرد", "Type")}</th><td>${esc(kind)}</td></tr>
@@ -430,9 +464,7 @@ async function invExportAll(kind) {
   for (const [br, rs] of by) {
     i++; toast(L(`جارِ تصدير ${i} من ${by.size}: فرع ${invBrName(br)}…`, `Exporting ${i}/${by.size}: ${invBrName(br)}…`), 6000);
     if (kind === "xlsx") {
-      const wb = X.utils.book_new(); wb.Workbook = { Views: rs.map(() => ({ RTL: true })) };
-      rs.forEach(r => { const { ws, name } = invSheet(X, r, r.status !== "draft"); X.utils.book_append_sheet(wb, ws, name); });
-      X.writeFile(wb, invFileName(br, "جرد") + ".xlsx");
+      await invWriteBook(X, rs.map(r => invSheet(X, r, r.status !== "draft")), invFileName(br, "جرد") + ".xlsx");
     } else await invPdfMany(rs.map(r => [r, r.status !== "draft"]), invFileName(br, "جرد"), true);
     await new Promise(ok => setTimeout(ok, 700));
   }

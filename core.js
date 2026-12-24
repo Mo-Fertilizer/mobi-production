@@ -705,7 +705,7 @@ async function importErpBalances() {
   try { parsed = parseBalanceReport(await readErpTable(file)); } catch (e) { return toast("⚠ " + e.message, 5000); }
   if (!parsed.rows.length) return toast(L("الملف ليس تقرير «رصيد المخزن في يوم معين /كمية» أو لا يحتوي أصنافاً", "Not a store balance report"), 6000);
   const known = c => Store.get("products", c) || Store.get("materials", c);
-  const keep = parsed.rows.filter(r => known(r.item)).map(r => ({ ...r, qty: round(erpToSite(r.item, r.unit, r.erp_qty), 4) }));
+  const keep = parsed.rows.filter(r => known(r.item)).map(r => ({ ...r, src: r, qty: round(erpToSite(r.item, r.unit, r.erp_qty), 4) }));
   const skip = parsed.rows.filter(r => !known(r.item));
   const stores = [...new Set(keep.map(r => r.store))];
   const prev = new Map(Store.list("erp_bal").map(e => [e.id, e]));
@@ -729,7 +729,7 @@ async function importErpBalances() {
     $("ebGo").disabled = true;
     try {
       const at = nowIso();
-      await Store.putMany("erp_bal", [...keep.map(r => ({ id: `${r.store}|${r.item}`, store: r.store, item: r.item, qty: r.qty, erp_qty: r.erp_qty, erp_unit: r.unit, at })), ...zero.map(e => ({ ...e, qty: 0, erp_qty: 0, at }))]);
+      await Store.putMany("erp_bal", [...keep.map(r => ({ id: `${r.store}|${r.item}`, store: r.store, item: r.item, qty: r.qty, erp_qty: r.erp_qty, erp_unit: r.unit, ord: parsed.rows.indexOf(r.src || r), at })), ...zero.map(e => ({ ...e, qty: 0, erp_qty: 0, at }))]);
       await Store.put("sync", { id: "erp", at, kept: keep.length, changed: changed.length, zeroed: zero.length, stores, file: file.name, report_date: parsed.date, by: me.full_name });
       await Store.log("import", "erp_bal", file.name, `${L("تحديث الأرصدة من المتكامل", "ERP balance update")} • ${keep.length} ${L("صنف", "items")} • ${L("تغير", "changed")} ${changed.length}${parsed.date ? " • " + parsed.date : ""}`);
       closeDlg("dlg2"); toast(L("✓ تم تحديث الأرصدة من المتكامل", "✓ Balances updated"), 4000); route(true);
