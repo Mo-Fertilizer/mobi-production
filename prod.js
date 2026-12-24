@@ -156,6 +156,19 @@ VIEW_FN["prod/new"] = (m) => {
   $("nQ").oninput = debounce(drawList, 150);
   drawList(); drawRight();
 };
+// اسم العبوة: السائل سطل (أو زجاجة للعبوات الصغيرة)، والباقي كيس
+function packWord(p) { const pl = packLitersOf(p); if (isLiqP(p) || pl) return pl && pl < 5 ? L("زجاجة", "bottle") : L("سطل", "bucket"); return L("كيس", "bag"); }
+// صف «تعادل»: الكمية المدخلة بكل الوحدات الأخرى (الإنتاج الفعلي قبل الحفظ)
+function eqChips(p, mode, val, kg) {
+  if (!(kg > 0)) return `<span class="muted">—</span>`;
+  const c = [], liq = isLiqP(p) || packLitersOf(p);
+  const L_ = mode === "l" ? num(val) : (liq ? lOfKgEntry(p, kg) : 0), pk = num(p.pack_kg) ? kg / num(p.pack_kg) : 0;
+  if (mode !== "kg") c.push([fmt(kg, 1), L("كجم", "kg")]);
+  if (liq && mode !== "l") c.push([fmt(L_, 1), L("لتر", "L")]);
+  if (pk && mode !== "packs") { const w = Math.floor(pk + 1e-6), r = round(kg - w * num(p.pack_kg), 1); c.push([fmt(round(pk, 2), 2), `${packWord(p)} (${p.pack || ""})`, r > 0.05 ? `${fmt(w, 0)} ${packWord(p)} ${L("كامل", "full")} + ${fmt(r, 1)} ${L("كجم", "kg")}` : ""]); }
+  if (mode !== "t") c.push([fmt(kg / 1000, 3), L("طن", "t")]);
+  return c.map(x => `<span class="eq"><b>${x[0]}</b> ${esc(x[1])}${x[2] ? `<small>${esc(x[2])}</small>` : ""}</span>`).join(`<span class="eqs">•</span>`);
+}
 function drawRight() {
   const box = $("nRight"); if (!box) return;
   const p = Store.get("products", NO.product);
@@ -175,6 +188,7 @@ function drawRight() {
       <div><label>${esc(md[2])}</label><input id="nVal" type="text" inputmode="decimal" autocomplete="off" class="ltr" value="${esc(NO.val)}"></div>
       <div><label>${L("تاريخ الأمر", "Date")}</label><input id="nDate" type="date" value="${NO.date}"></div>
       <div><label>${L("رقم التشغيلة (اختياري)", "Batch no (optional)")}</label><input id="nBatch" class="ltr" value="${esc(NO.batch || "")}" placeholder="${L("تلقائي", "Auto")}"></div>
+      <div class="full"><label>${L("الكمية المدخلة تعادل", "Entered quantity equals")}</label><div id="nEq" class="eqrow"></div></div>
       <div class="full"><label>${L("ملاحظات", "Notes")}</label><input id="nNotes" value="${esc(NO.notes)}"></div>
     </div>
     <div id="nKpis"></div></div><div id="nCalc"></div>`;
@@ -192,6 +206,7 @@ function drawCalc(p, f, sync) {
   const rawT = lines.filter(l => l.typ === "raw" && l.unit !== "PCS").reduce((a, l) => a + l.req, 0);
   const packT = lines.filter(l => l.unit === "PCS").reduce((a, l) => a + l.req, 0);
   const short = lines.filter(l => l.issue && Store.list("moves").length && (bal.get(l.item)?.bal || 0) < l.req);
+  if ($("nEq")) $("nEq").innerHTML = eqChips(p, NO.mode, NO.val, num(NO.qty));
   $("nKpis").innerHTML = `<div class="kpis mt">
       ${p.unit === "LITER" ? `<div class="kpi k4"><div class="l">${L("الكمية باللتر", "Quantity (L)")}</div><div class="v">${fmt(NO.mode === "l" ? num(NO.val) : litersOf(p, num(NO.qty)))} <small>${L("لتر", "L")}</small></div></div>
       <div class="kpi k2"><div class="l">${L("تعادل بالكيلو (أساس الفورمة لكل 1000 كجم)", "Equals kg (formula per 1000 kg)")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>` : `<div class="kpi k4"><div class="l">${L("الكمية", "Quantity")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>`}

@@ -15,17 +15,22 @@ const INV_STEPS0 = [
   "الأصناف الموجودة فعلياً وغير المدرجة بالكشف تُضاف في الأسطر الإضافية في نهاية كشف المستودع.",
   "يوقّع جميع أعضاء اللجنة وأمين المستودع على كل صفحة من صفحات المحضر."
 ];
+// فروع المخصبات: الرياض (المصنع) بها مخزن 11 و 12، والباقي مخزن 11 (إنتاج تام) فقط
+const INV_BR0 = [["1", ["11", "12"]], ["2", ["11"]], ["5", ["11"]], ["7", ["11"]], ["10", ["11"]], ["16", ["11"]]];
+const invFactoryBr = () => String(S().branch_code || "1");
+const invBrName = code => brNameOf(code) || code;
 const INV_NAME = { "11": ["مستودع المنتج التام — المخصبات الزراعية", "Finished goods store — fertilizers"], "12": ["مستودع الخامات ومواد التعبئة — المخصبات الزراعية", "Raw & packing materials store — fertilizers"] };
 const invQ = v => (+round(num(v), 3)).toLocaleString("en-US", { maximumFractionDigits: 3 });
 const canInv = () => isAdmin() || can("i.count");
 const canInvAp = () => isAdmin() || can("i.approve");
 function invCfg() {
   const c = Store.get("inv", "cfg") || {};
-  return { units: c.units && c.units.length ? c.units : INV_UNITS0.map(u => ({ code: u[0], name: u[1], en: u[2] })), st: { ...INV_ST0, ...(c.st || {}) }, rows: c.rows || 2, extra: c.extra ?? 10, per_page: c.per_page || 16,
+  return { units: c.units && c.units.length ? c.units : INV_UNITS0.map(u => ({ code: u[0], name: u[1], en: u[2] })), st: { ...INV_ST0, ...(c.st || {}) }, rows: c.rows || 3, branches: c.branches && c.branches.length ? c.branches : INV_BR0.map(b => ({ code: b[0], stores: b[1] })), extra: c.extra ?? 10, per_page: c.per_page || 16,
     keeper: c.keeper || {}, chair: c.chair || "", m1: c.m1 || "", m2: c.m2 || "", steps: c.steps && c.steps.length ? c.steps : INV_STEPS0, store_name: { ...(c.store_name || {}) } };
 }
-const invStoreName = (st, cfg) => (cfg || invCfg()).store_name[st] || L(...(INV_NAME[st] || ["مستودع " + st, "Store " + st]));
-const invAll = () => Store.list("inv").filter(r => r.id !== "cfg").sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no)));
+const invStoreName = (st, cfg, br) => { const base = (cfg || invCfg()).store_name[st] || L(...(INV_NAME[st] || ["مستودع " + st, "Store " + st])); return br && String(br) !== invFactoryBr() ? base.replace(/\s*—\s*المخصبات الزراعية$/, "") + ` — ${L("فرع", "Branch")} ${invBrName(br)}` : base; };
+const invBrTitle = r => `${L("فرع", "Branch")} ${invBrName(r.branch || invFactoryBr())} — ${L("رقم", "No.")} (${r.branch || invFactoryBr()})`;
+const invAll = () => Store.list("inv").filter(r => r.id !== "cfg").sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")) || brCmp(a.branch, b.branch) || String(a.store).localeCompare(String(b.store)));
 const invU = (cfg, code) => cfg.units.find(u => String(u.code) === String(code)) || { code, name: code, en: code };
 // وحدة الصنف الأساسية في الموقع ← وحدة المتكامل (اسم + كود)
 function invBaseUnit(it, cfg) {
@@ -60,11 +65,13 @@ function invItems(store, cfg) {
   return Store.list("materials").filter(m => m.active !== false && String(m.store || S().store_raw) === String(store)).sort((a, b) => String(a.typ).localeCompare(String(b.typ)) || String(a.code).localeCompare(String(b.code))).map(m => ({ kind: "raw", item: m.code, name: m.name, add_code: addCodeOf(m.code), unit: m.unit, typ: m.typ }));
 }
 async function invCreate(o) {
-  const cfg = invCfg(), yr = String(o.date || today()).slice(0, 4);
-  const n = await Store.next(`inv-${o.store}-${yr}`), no = `INV-${o.store}-${yr}-${String(n).padStart(2, "0")}`;
-  const lines = invItems(o.store, cfg).map(it => { const b = invBaseUnit(it, cfg), ln = { ...it, ...b, rows: [] }; ln.sys = invSys(ln); return ln; });
-  const r = { id: no, no, seq: n, store: String(o.store), date: o.date || today(), kind: o.kind || "year", fy: o.fy || yr, status: "draft", rows: cfg.rows, units: (cfg.st[o.store] || INV_ST0[o.store] || INV_ST0["12"]).slice(),
-    keeper: o.keeper ?? (cfg.keeper[o.store] || ""), chair: o.chair ?? cfg.chair, m1: o.m1 ?? cfg.m1, m2: o.m2 ?? cfg.m2, notes: o.notes || "", lines, created_by: me.email, created_by_name: me.full_name, at: nowIso(), history: [{ st: "draft", at: nowIso(), by: me.full_name }] };
+  const cfg = invCfg(), yr = String(o.fy || o.date || today()).slice(0, 4), br = String(o.branch || invFactoryBr());
+  const n = await Store.next(`inv-${br}-${o.store}-${yr}`), no = `INV-${br}-${o.store}-${yr}-${String(n).padStart(2, "0")}`;
+  // الرصيد الدفتري متاح في الموقع لمخازن المصنع (فرع الرياض) فقط
+  const book = br === invFactoryBr();
+  const lines = invItems(o.store, cfg).map(it => { const b = invBaseUnit(it, cfg), ln = { ...it, ...b, rows: [] }; ln.sys = book ? invSys(ln) : null; return ln; });
+  const r = { id: no, no, seq: n, branch: br, branch_name: invBrName(br), store: String(o.store), date: o.date || "", kind: o.kind || "year", fy: o.fy || yr, status: "draft", rows: cfg.rows, book, units: (cfg.st[o.store] || INV_ST0[o.store] || INV_ST0["12"]).slice(),
+    keeper: o.keeper ?? (book ? cfg.keeper[o.store] || "" : ""), chair: o.chair ?? cfg.chair, m1: o.m1 ?? cfg.m1, m2: o.m2 ?? cfg.m2, notes: o.notes || "", lines, created_by: me.email, created_by_name: me.full_name, at: nowIso(), history: [{ st: "draft", at: nowIso(), by: me.full_name }] };
   await Store.put("inv", r); Store.log("create", "inv", no, `${lines.length} items`); return r;
 }
 // إجمالي المعدود بالوحدة الأساسية لكل صنف + الفرق
@@ -73,27 +80,31 @@ function invCalc(r, cfg) {
   return r.lines.map(ln => {
     let tot = 0, bad = false, any = false; const byU = {};
     (ln.rows || []).forEach(x => Object.entries(x.q || {}).forEach(([c, v]) => { if (v === "" || v == null) return; any = true; v = num(v); byU[c] = (byU[c] || 0) + v; const b = invToBase(ln, c, v, cfg); if (b == null) bad = true; else tot += b; }));
-    const counted = any ? round(tot, 3) : null, sys = num(ln.sys);
-    return { ...ln, byU, counted, nconv: bad, diff: counted == null ? null : round(counted - sys, 3), batches: (ln.rows || []).filter(x => x.batch).length };
+    const counted = any ? round(tot, 3) : null, sys = ln.sys == null || ln.sys === "" ? null : num(ln.sys);
+    return { ...ln, sys, byU, counted, nconv: bad, diff: counted == null || sys == null ? null : round(counted - sys, 3), batches: (ln.rows || []).filter(x => x.batch).length };
   });
 }
 const invStLbl = s => ({ draft: [L("قائمة جرد — لم تُستورد النتائج", "List — not counted"), "gray"], counted: [L("تم الجرد — بانتظار الاعتماد", "Counted — pending approval"), "amber"], approved: [L("محضر معتمد", "Approved"), "green"] }[s] || [s, "gray"]);
 
 /* ---------- الشاشة ---------- */
-let INV_SEL = null;
+let INV_SEL = null, INV_FB = "";
 VIEW_FN["reports/inv"] = (m) => {
   const cfg = invCfg(), all = invAll();
   if (INV_SEL && Store.get("inv", INV_SEL)) return invView(m, Store.get("inv", INV_SEL));
   INV_SEL = null;
+  const brs = cfg.branches;
   m.innerHTML = `<div class="card"><h2>📋 ${L("قوائم ومحاضر الجرد — المخصبات الزراعية", "Stock count lists & minutes — fertilizers")}
-      <span class="act">${canInv() ? `<button class="btn sm" id="ivNew">➕ ${L("إنشاء قائمة جرد", "New count list")}</button><button class="btn sm ghost" id="ivImp">📥 ${L("استيراد ملف جرد مكتمل", "Import filled count file")}</button><button class="btn sm ghost" id="ivCfg">⚙️ ${L("إعدادات الجرد", "Count settings")}</button>` : ""}</span></h2>
-    <p class="note">${L("كل مخزن له قائمة منفصلة (11 المنتج التام • 12 الخامات ومواد التعبئة). لكل صنف أسطر لرقم الباتش وتاريخ الصلاحية والكمية في عمود الوحدة بكود المتكامل. صدّر القائمة Excel أو PDF للجنة، ثم استورد ملف Excel بعد تكملته لإظهار الفروقات وطباعة المحضر.", "Each store has its own list (11 finished goods • 12 raw & packing). Each item has rows for batch, expiry and quantity under the ERP unit column. Export to Excel/PDF for the committee, then import the filled Excel to see variances and print the minutes.")}</p>
-    <div class="kpis">${["11", "12"].map(st => { const l = all.filter(r => r.store === st); return `<div class="kpi ${st === "11" ? "k1" : "k3"}"><div class="l">${L("مخزن", "Store")} ${st} • ${esc(invStoreName(st, cfg))}</div><div class="v">${l.length} <small>${L("جرد", "counts")}</small></div><div class="l">${l[0] ? `${L("آخر", "Last")}: ${esc(l[0].no)} • ${esc(l[0].date)}` : "—"}</div></div>`; }).join("")}</div>
-    <div id="ivList" class="mt"></div></div>`;
-  mountTable($("ivList"), [{ k: "no", t: L("رقم الجرد", "Count no"), f: r => `<b>${esc(r.no)}</b>` }, { k: "store", t: L("المخزن", "Store"), c: 1 }, { k: "date", t: L("تاريخ الجرد", "Date") },
+      <span class="act">${canInv() ? `<button class="btn sm" id="ivNew">➕ ${L("إنشاء قوائم جرد", "New count lists")}</button><button class="btn sm ghost" id="ivImp">📥 ${L("استيراد ملف جرد مكتمل", "Import filled count file")}</button><button class="btn sm ghost" id="ivCfg">⚙️ ${L("إعدادات الجرد", "Count settings")}</button>` : ""}</span></h2>
+    <p class="note">${L("تُنشأ القوائم لفرع محدد أو لكل فروع المخصبات مرة واحدة: الرياض (المصنع) مخزن 11 و 12، وباقي الفروع مخزن 11 (إنتاج تام) فقط. لكل صنف 3 أسطر لرقم الباتش وتاريخ الصلاحية والكمية في عمود الوحدة بكود المتكامل. صدّر القائمة Excel أو PDF للجنة، ثم استورد ملف Excel بعد تكملته.", "Create lists for one branch or all fertilizer branches at once: Riyadh (factory) stores 11 & 12, other branches store 11 only. Export to Excel/PDF for the committee, then import the filled Excel.")}</p>
+    <div class="kpis">${brs.map((b, i) => { const l = all.filter(r => (r.branch || invFactoryBr()) === b.code); return `<div class="kpi k${(i % 5) + 1}" data-fb="${esc(b.code)}" style="cursor:pointer;${INV_FB === b.code ? "outline:2px solid var(--turq,#18a2a2)" : ""}"><div class="l">${esc(b.code)} • ${esc(invBrName(b.code))}</div><div class="v">${l.length} <small>${L("قائمة", "lists")}</small></div><div class="l">${L("مخزن", "Store")} ${esc(b.stores.join(" + "))}</div></div>`; }).join("")}</div>
+    <div class="toolbar mt"><select id="ivFB"><option value="">${L("كل الفروع", "All branches")}</option>${brs.map(b => `<option value="${esc(b.code)}" ${INV_FB === b.code ? "selected" : ""}>${esc(b.code)} • ${esc(invBrName(b.code))}</option>`).join("")}</select></div>
+    <div id="ivList"></div></div>`;
+  mountTable($("ivList"), [{ k: "no", t: L("رقم الجرد", "Count no"), f: r => `<b>${esc(r.no)}</b>` }, { k: "branch", t: L("الفرع", "Branch"), f: r => `${esc(r.branch || invFactoryBr())} • ${esc(invBrName(r.branch || invFactoryBr()))}` }, { k: "store", t: L("المخزن", "Store"), c: 1 }, { k: "date", t: L("تاريخ الجرد", "Date"), f: r => esc(r.date || L("— تكتبه اللجنة", "— by committee")) },
     { k: "kind", t: L("نوع الجرد", "Type"), f: r => esc(L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1))) }, { k: "n", t: L("الأصناف", "Items"), n: 1, d: 0, f: r => r.lines.length },
-    { k: "status", t: L("الحالة", "Status"), f: r => { const s = invStLbl(r.status); return `<span class="tag ${s[1]}">${esc(s[0])}</span>`; } }, { k: "by", t: L("بواسطة", "By"), f: r => esc(r.created_by_name || "") }], all,
-    { click: r => { INV_SEL = r.id; route(true); }, empty: L("لا توجد قوائم جرد بعد — اضغط «إنشاء قائمة جرد»", "No count lists yet") });
+    { k: "status", t: L("الحالة", "Status"), f: r => { const s = invStLbl(r.status); return `<span class="tag ${s[1]}">${esc(s[0])}</span>`; } }, { k: "by", t: L("بواسطة", "By"), f: r => esc(r.created_by_name || "") }], all.filter(r => !INV_FB || (r.branch || invFactoryBr()) === INV_FB),
+    { click: r => { INV_SEL = r.id; route(true); }, empty: L("لا توجد قوائم جرد بعد — اضغط «إنشاء قوائم جرد»", "No count lists yet") });
+  $("ivFB").onchange = () => { INV_FB = $("ivFB").value; route(true); };
+  $$("[data-fb]", m).forEach(k => k.onclick = () => { INV_FB = INV_FB === k.dataset.fb ? "" : k.dataset.fb; route(true); });
   if (!canInv()) return;
   $("ivNew").onclick = () => invNewDlg();
   $("ivCfg").onclick = () => invCfgDlg();
@@ -101,20 +112,27 @@ VIEW_FN["reports/inv"] = (m) => {
 };
 function invNewDlg() {
   const cfg = invCfg();
-  const b = openDlg(L("إنشاء قائمة جرد جديدة", "New stock count list"), `<div class="form f2">
-    <div><label>${L("المخزن", "Store")}</label><select id="inS"><option value="11">11 • ${esc(invStoreName("11", cfg))}</option><option value="12">12 • ${esc(invStoreName("12", cfg))}</option></select></div>
-    <div><label>${L("تاريخ الجرد (كما في)", "Count date (as at)")}</label><input id="inD" type="date" value="${today().slice(0, 4)}-12-31"></div>
+  const b = openDlg(L("إنشاء قوائم جرد", "New stock count lists"), `<div class="form f2">
+    <div class="full"><label>${L("الفرع", "Branch")}</label><select id="inB"><option value="*">${L("كل فروع المخصبات", "All fertilizer branches")} (${cfg.branches.map(x => invBrName(x.code)).join("، ")})</option>${cfg.branches.map(x => `<option value="${esc(x.code)}">${esc(x.code)} • ${esc(invBrName(x.code))} — ${L("مخزن", "store")} ${esc(x.stores.join(" + "))}</option>`).join("")}</select></div>
+    <div><label>${L("المخزن", "Store")}</label><select id="inS"></select></div>
     <div><label>${L("نوع الجرد", "Type")}</label><select id="inK">${INV_KIND.map(k => `<option value="${k[0]}">${esc(L(k[1], k[2]))}</option>`).join("")}</select></div>
     <div><label>${L("السنة المالية", "Fiscal year")}</label><input id="inY" value="${today().slice(0, 4)}" class="ltr"></div>
-    <div><label>${L("أمين المستودع", "Store keeper")}</label><input id="inKp" value="${esc(cfg.keeper["11"] || "")}"></div>
+    <div><label>${L("تاريخ الجرد", "Count date")} <small class="muted">${L("(اتركه فارغاً لتكتبه اللجنة)", "(leave blank for the committee)")}</small></label><input id="inD" type="date" value=""></div>
+    <div><label>${L("أمين المستودع", "Store keeper")}</label><input id="inKp" value=""></div>
     <div><label>${L("رئيس لجنة الجرد", "Committee chair")}</label><input id="inC" value="${esc(cfg.chair)}"></div>
     <div><label>${L("عضو اللجنة", "Member")}</label><input id="inM1" value="${esc(cfg.m1)}"></div><div><label>${L("عضو اللجنة", "Member")}</label><input id="inM2" value="${esc(cfg.m2)}"></div>
-    </div><div class="sum mt" id="inInfo"></div><div class="toolbar mt"><button class="btn" id="inGo">✓ ${L("إنشاء القائمة", "Create")}</button></div>`);
-  const info = () => { const st = $("inS").value; $("inKp").value = cfg.keeper[st] || $("inKp").value; $("inInfo").textContent = `${invItems(st, cfg).length} ${L("صنف", "items")} • ${cfg.rows} ${L("سطر باتش لكل صنف", "batch rows per item")} • ${L("الوحدات", "Units")}: ${(cfg.st[st] || []).map(c => invU(cfg, c).name).join("، ")}`; };
-  $("inS").onchange = info; info();
+    </div><div class="sum mt" id="inInfo"></div><div class="toolbar mt"><button class="btn" id="inGo">✓ ${L("إنشاء القوائم", "Create")}</button></div>`);
+  const plan = () => { const bv = $("inB").value, sv = $("inS").value; const brs = bv === "*" ? cfg.branches : cfg.branches.filter(x => x.code === bv); const out = []; brs.forEach(x => x.stores.forEach(st => { if (sv === "*" || sv === st) out.push([x.code, st]); })); return out; };
+  const fillS = () => { const bv = $("inB").value, sts = bv === "*" ? [...new Set(cfg.branches.flatMap(x => x.stores))] : (cfg.branches.find(x => x.code === bv) || { stores: ["11"] }).stores;
+    $("inS").innerHTML = (sts.length > 1 ? `<option value="*">${L("كل مخازن الفرع", "All stores")} (${sts.join(" + ")})</option>` : "") + sts.map(st => `<option value="${st}">${st} • ${esc(invStoreName(st, cfg))}</option>`).join(""); };
+  const info = () => { const pl = plan(), one = pl.length === 1; $("inKp").disabled = !one; if (one) $("inKp").value = pl[0][0] === invFactoryBr() ? cfg.keeper[pl[0][1]] || "" : ""; else $("inKp").value = "";
+    $("inInfo").innerHTML = `${L("سيتم إنشاء", "Will create")} <b>${pl.length}</b> ${L("قائمة", "lists")}: ${pl.map(x => `${esc(invBrName(x[0]))} (${x[1]}) — ${invItems(x[1], cfg).length} ${L("صنف", "items")}`).join(" • ")}<br>${cfg.rows} ${L("أسطر لكل صنف", "rows per item")} • ${L("الرصيد الدفتري للمقارنة متاح لمخازن المصنع (فرع", "Book balance for comparison: factory stores only (branch")} ${esc(invBrName(invFactoryBr()))}) ${L("فقط", "")}`; };
+  $("inB").onchange = () => { fillS(); info(); }; $("inS").onchange = info; fillS(); info();
   $("inGo").onclick = async () => {
-    const r = await invCreate({ store: $("inS").value, date: $("inD").value || today(), kind: $("inK").value, fy: $("inY").value.trim(), keeper: $("inKp").value.trim(), chair: $("inC").value.trim(), m1: $("inM1").value.trim(), m2: $("inM2").value.trim() });
-    closeDlg(); toast(L("✓ تم إنشاء ", "✓ Created ") + r.no); INV_SEL = r.id; route(true);
+    const pl = plan(); if (!pl.length) return toast(L("لا توجد مخازن", "No stores"));
+    const made = [];
+    for (const [br, st] of pl) made.push(await invCreate({ branch: br, store: st, date: $("inD").value || "", kind: $("inK").value, fy: $("inY").value.trim(), keeper: pl.length === 1 ? $("inKp").value.trim() : undefined, chair: $("inC").value.trim(), m1: $("inM1").value.trim(), m2: $("inM2").value.trim() }));
+    closeDlg(); toast(L(`✓ تم إنشاء ${made.length} قائمة`, `✓ Created ${made.length} lists`), 4000); if (made.length === 1) INV_SEL = made[0].id; else INV_FB = pl.length && new Set(pl.map(x => x[0])).size === 1 ? pl[0][0] : ""; route(true);
   };
 }
 function invCfgDlg() {
@@ -123,6 +141,8 @@ function invCfgDlg() {
     <h3>${L("وحدات القياس وأكوادها في المتكامل", "Units and their ERP codes")}</h3>
     <table class="tbl"><thead><tr><th>${L("كود الوحدة", "Unit code")}</th><th>${L("الاسم", "Name")}</th><th>English</th><th>${L("مخزن 11", "Store 11")}</th><th>${L("مخزن 12", "Store 12")}</th><th></th></tr></thead><tbody id="icU">${cfg.units.map(u => invCfgRow(u, cfg)).join("")}</tbody></table>
     <button class="btn xs ghost mt" id="icAdd">➕ ${L("إضافة وحدة", "Add unit")}</button>
+    <h3 class="mt">${L("فروع المخصبات ومخازنها", "Fertilizer branches & stores")}</h3>
+    <table class="tbl"><thead><tr><th>${L("الفرع", "Branch")}</th><th>${L("مخزن 11", "Store 11")}</th><th>${L("مخزن 12", "Store 12")}</th></tr></thead><tbody id="icB">${branchesSorted().concat(BR_DEFAULT.filter(x => !Store.get("branches", x[0])).map(x => ({ code: x[0], name: x[1] }))).map(b => { const x = cfg.branches.find(y => y.code === String(b.code)); return `<tr data-b="${esc(b.code)}"><td>${esc(b.code)} • ${esc(b.name)}</td><td class="c"><input type="checkbox" data-s="11" ${x && x.stores.includes("11") ? "checked" : ""}></td><td class="c"><input type="checkbox" data-s="12" ${x && x.stores.includes("12") ? "checked" : ""}></td></tr>`; }).join("")}</tbody></table>
     <div class="form f3 mt">
       <div><label>${L("أسطر الباتش لكل صنف", "Batch rows per item")}</label><input id="icR" type="number" min="1" max="8" value="${cfg.rows}"></div>
       <div><label>${L("أسطر الأصناف الإضافية بنهاية الكشف", "Extra rows at the end")}</label><input id="icX" type="number" min="0" max="50" value="${cfg.extra}"></div>
@@ -141,7 +161,7 @@ function invCfgDlg() {
   $("icSave").onclick = async () => {
     const units = [], st = { "11": [], "12": [] };
     $$("#icU tr").forEach(tr => { const g = k => tr.querySelector(`[data-k="${k}"]`); const u = { code: g("code").value.trim(), name: g("name").value.trim(), en: g("en").value.trim() }; if (!u.name) return; units.push(u); if (g("s11").checked) st["11"].push(u.code); if (g("s12").checked) st["12"].push(u.code); });
-    await Store.put("inv", { id: "cfg", units, st, rows: Math.max(1, +$("icR").value || 2), extra: Math.max(0, +$("icX").value || 0), per_page: Math.max(6, +$("icP").value || 16), keeper: { "11": $("icK11").value.trim(), "12": $("icK12").value.trim() },
+    await Store.put("inv", { id: "cfg", units, st, rows: Math.max(1, +$("icR").value || 3), branches: $$("#icB tr").map(tr => ({ code: tr.dataset.b, stores: ["11", "12"].filter(k => tr.querySelector(`[data-s="${k}"]`).checked) })).filter(x => x.stores.length).sort((a, b) => brCmp(a.code, b.code)), extra: Math.max(0, +$("icX").value || 0), per_page: Math.max(6, +$("icP").value || 16), keeper: { "11": $("icK11").value.trim(), "12": $("icK12").value.trim() },
       chair: $("icC").value.trim(), m1: $("icM1").value.trim(), m2: $("icM2").value.trim(), steps: $("icS").value.split("\n").map(s => s.trim()).filter(Boolean), store_name: { "11": $("icN11").value.trim(), "12": $("icN12").value.trim() } });
     closeDlg(); toast(L("✓ تم الحفظ", "✓ Saved")); route(true);
   };
@@ -152,14 +172,15 @@ const invCfgRow = (u, cfg) => `<tr><td><input data-k="code" class="ltr" style="w
 function invView(m, r) {
   const cfg = invCfg(), calc = invCalc(r, cfg), s = invStLbl(r.status), counted = r.status !== "draft";
   const nBat = calc.reduce((a, x) => a + x.batches, 0), nDiff = calc.filter(x => x.diff != null && Math.abs(x.diff) > 0.0005).length, nMiss = calc.filter(x => x.counted == null).length, nConv = calc.filter(x => x.nconv).length;
-  m.innerHTML = `<div class="card"><h2><button class="btn xs ghost" id="ivBack">→ ${L("القوائم", "Lists")}</button> 📋 ${esc(r.no)} • ${L("مخزن", "Store")} ${esc(r.store)} — ${esc(invStoreName(r.store, cfg))} <span class="tag ${s[1]}">${esc(s[0])}</span>
+  m.innerHTML = `<div class="card"><h2><button class="btn xs ghost" id="ivBack">→ ${L("القوائم", "Lists")}</button> 📋 ${esc(r.no)} • ${esc(invBrTitle(r))} • ${L("مخزن", "Store")} ${esc(r.store)} — ${esc(invStoreName(r.store, cfg, r.branch))} <span class="tag ${s[1]}">${esc(s[0])}</span>
     <span class="act">${can("x.export") ? `<button class="btn sm ghost" id="ivX">📗 ${L("قائمة الجرد Excel", "Count sheet Excel")}</button><button class="btn sm ghost" id="ivP">📕 ${L("قائمة الجرد PDF", "Count sheet PDF")}</button>${counted ? `<button class="btn sm ghost" id="ivRX">📗 ${L("نتيجة الجرد Excel", "Result Excel")}</button><button class="btn sm ghost" id="ivRP">📕 ${L("محضر الجرد PDF", "Minutes PDF")}</button>` : ""}` : ""}
       ${canInv() && r.status !== "approved" ? `<button class="btn sm" id="ivI">📥 ${L("استيراد الملف بعد التكملة", "Import filled file")}</button><button class="btn sm ghost" id="ivSys">🔄 ${L("تحديث الرصيد الدفتري", "Refresh book balance")}</button>` : ""}
       ${canInvAp() && r.status === "counted" ? `<button class="btn sm green" id="ivA">✓ ${L("اعتماد المحضر", "Approve minutes")}</button>` : ""}
       ${canInv() && r.status === "draft" ? `<button class="btn sm red ghost" id="ivD">🗑</button>` : ""}</span></h2>
-    <div class="kpis"><div class="kpi k4"><div class="l">${L("تاريخ الجرد", "Date")}</div><div class="v" style="font-size:18px">${esc(r.date)}</div><div class="l">${esc(L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)))}</div></div>
+    <div class="kpis"><div class="kpi k4"><div class="l">${L("تاريخ الجرد", "Date")}</div><div class="v" style="font-size:18px">${esc(r.date || "—")}</div><div class="l">${esc(L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)))}</div></div>
       <div class="kpi k1"><div class="l">${L("الأصناف", "Items")}</div><div class="v">${r.lines.length}</div></div><div class="kpi k2"><div class="l">${L("أسطر الباتشات المسجلة", "Batch rows")}</div><div class="v">${nBat}</div></div>
       <div class="kpi k5"><div class="l">${L("أصناف بها فرق", "Items with variance")}</div><div class="v">${counted ? nDiff : "—"}</div></div><div class="kpi k3"><div class="l">${L("لم تُجرد", "Not counted")}</div><div class="v">${counted ? nMiss : "—"}</div></div></div>
+    ${r.book === false ? `<div class="sum">ℹ️ ${L("لا يوجد رصيد دفتري لمخازن هذا الفرع في الموقع (الأرصدة المسجلة لمخازن المصنع فقط)، لذلك يظهر الفعلي المعدود بدون فروقات.", "No book balance for this branch on the site (factory stores only), so counted quantities show without variance.")}</div>` : ""}
     ${nConv ? `<div class="sum warn">⚠ ${nConv} ${L("صنف مُدخل بوحدة لا يوجد لها معامل تحويل للوحدة الأساسية — راجع عمود الملاحظات", "items counted in a unit with no conversion factor")}</div>` : ""}
     <div class="sum">${L("أمين المستودع", "Keeper")}: <b>${esc(r.keeper || "—")}</b> • ${L("رئيس اللجنة", "Chair")}: <b>${esc(r.chair || "—")}</b> • ${L("الأعضاء", "Members")}: ${esc([r.m1, r.m2].filter(Boolean).join("، ") || "—")}${r.imported_at ? ` • ${L("آخر استيراد", "Last import")}: ${dt(r.imported_at)} ${esc(r.imported_by || "")}` : ""}</div>
     <div class="toolbar"><input id="ivQ" class="grow" placeholder="${L("بحث بالكود أو الاسم أو الباتش", "Search code, name or batch")}"><select id="ivF"><option value="">${L("كل الأصناف", "All")}</option><option value="d">${L("بها فرق", "With variance")}</option><option value="n">${L("لم تُجرد", "Not counted")}</option><option value="x">${L("أصناف إضافية", "Extra items")}</option></select></div>
@@ -171,7 +192,7 @@ function invView(m, r) {
     mountTable($("ivT"), [{ k: "item", t: L("كود الصنف", "Item"), f: x => `<code>${esc(x.item)}</code>${x.extra ? ` <span class="tag amber">${L("إضافي", "extra")}</span>` : ""}` }, { k: "name", t: L("اسم الصنف", "Name"), f: x => `<span dir="ltr">${esc(x.name)}</span>` },
       { k: "u", t: L("الوحدة / الكود", "Unit / code"), f: x => `${esc(x.uname)} <small class="muted">${esc(x.ucode)}</small>` },
       { k: "b", t: L("الباتشات والصلاحية", "Batches & expiry"), f: x => (x.rows || []).filter(y => y.batch || y.exp || Object.keys(y.q || {}).length).map(y => `<div style="white-space:nowrap"><b dir="ltr">${esc(y.batch || "—")}</b> ${y.exp ? `• ${esc(y.exp)}` : ""} • ${Object.entries(y.q || {}).map(([c, v]) => `${invQ(v)} ${esc(invU(cfg, c).name)}`).join(" + ")}</div>`).join("") || "—" },
-      { k: "sys", t: L("الرصيد الدفتري", "Book"), n: 1, d: 2 }, { k: "counted", t: L("الفعلي", "Counted"), n: 1, d: 2, f: x => x.counted == null ? "—" : fmt(x.counted, 2) + (x.nconv ? " ⚠" : "") },
+      { k: "sys", t: L("الرصيد الدفتري", "Book"), n: 1, d: 2, f: x => x.sys == null ? "—" : fmt(x.sys, 2) }, { k: "counted", t: L("الفعلي", "Counted"), n: 1, d: 2, f: x => x.counted == null ? "—" : fmt(x.counted, 2) + (x.nconv ? " ⚠" : "") },
       { k: "diff", t: L("الفرق", "Variance"), n: 1, d: 2, f: x => x.diff == null ? "—" : `<b style="color:${x.diff < -0.0005 ? "var(--red)" : x.diff > 0.0005 ? "var(--green,#1a7f4b)" : "inherit"}">${fmt(x.diff, 2)}</b>` }], rows,
       { rowCls: x => x.diff != null && Math.abs(x.diff) > 0.0005 ? "bad" : "" });
   };
@@ -181,7 +202,7 @@ function invView(m, r) {
   on("ivX", () => invXlsx(r, false)); on("ivRX", () => invXlsx(r, true));
   on("ivP", () => invPdf(r, false)); on("ivRP", () => invPdf(r, true));
   on("ivI", async () => { const f = await pickFile(".xlsx,.xls"); if (f) invImport(f, r); });
-  on("ivSys", async () => { r.lines.forEach(ln => ln.sys = invSys(ln)); r.sys_at = nowIso(); await Store.put("inv", r); toast(L("✓ تم تحديث الرصيد الدفتري", "✓ Book balance refreshed")); route(true); });
+  on("ivSys", async () => { if (r.book === false) return toast(L("لا يوجد رصيد دفتري لهذا الفرع في الموقع", "No book balance for this branch"), 4000); r.lines.forEach(ln => ln.sys = invSys(ln)); r.sys_at = nowIso(); await Store.put("inv", r); toast(L("✓ تم تحديث الرصيد الدفتري", "✓ Book balance refreshed")); route(true); });
   on("ivA", async () => { if (!await ask(L("اعتماد محضر الجرد؟ لن يمكن تعديله بعد ذلك.", "Approve the minutes? It will be locked."))) return; r.status = "approved"; r.approved_by = me.full_name; r.approved_email = me.email; r.approved_at = nowIso(); (r.history = r.history || []).push({ st: "approved", at: nowIso(), by: me.full_name }); await Store.put("inv", r); Store.log("approve", "inv", r.no, ""); route(true); });
   on("ivD", async () => { if (!await ask(L("حذف قائمة الجرد؟", "Delete this list?"))) return; await Store.del("inv", r.id); Store.log("delete", "inv", r.no, ""); INV_SEL = null; route(true); });
 }
@@ -195,72 +216,91 @@ async function xlsxStyled() {
   window.XLSXS = window.XLSX && window.XLSX !== prev ? window.XLSX : null; window.XLSX = prev;
   return window.XLSXS || prev;
 }
-const INV_HEAD = ["م\n#", "كود المخزن\nStore", "كود الصنف\nItem code", "اسم الصنف\nItem name", "الوحدة الأساسية\nBase unit", "كود الوحدة\nUnit code", "رقم الباتش\nBatch no", "تاريخ الصلاحية\nExpiry date"];
+const INV_HEAD = ["م\n#", "كود الصنف\nItem code", "اسم الصنف\nItem name", "الوحدة\nUnit", "كود الوحدة\nUnit code", "رقم الباتش\nBatch no", "تاريخ الصلاحية\nExpiry date"];
+const INV_DOTS_D = "......... / ......... / .........";
+const INV_G = { dark: "1E5B3A", mid: "2E7D4F", light: "DCEFE2", faint: "EEF7F1", line: "9DBFA9", hair: "C9DDD0" };
 async function invXlsx(r, result) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
   const X = await xlsxStyled(), cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), s = S();
-  const head = [...INV_HEAD, ...us.map(u => `${u.name}\n${u.en || ""}`), ...(result ? ["الفعلي بالوحدة الأساسية\nCounted (base)", "الرصيد الدفتري\nBook balance", "الفرق\nVariance"] : []), "ملاحظات\nNotes"];
-  const NC = head.length, kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1));
-  const sn = invStoreName(r.store, cfg), co = L(s.company, s.company_en);
-  const intro = `إنه في يوم ............ الموافق ${r.date}م، وبناءً على قرار تشكيل لجان الجرد ${r.kind === "year" ? "السنوي" : ""} لمخزون ${co} عن السنة المالية ${r.fy || String(r.date).slice(0, 4)}، اجتمعت لجنة الجرد بحضور أمين المستودع، وذلك لإجراء الجرد الفعلي لأصناف المخزون الموجودة في المستودع (${r.store}) — ${sn}، وحصرها وعدّها بوحدات العدّ المعتمدة وتسجيل أرقام الباتشات وتواريخ الصلاحية، تمهيداً لمطابقتها مع الأرصدة الدفترية المسجلة بالنظام وإثبات الفروقات إن وُجدت. وقد بدأت اللجنة أعمالها في تمام الساعة ............ وفقاً للبيانات والإجراءات التالية:`;
+  const head = [...INV_HEAD, ...us.map(u => `${u.name}\n${u.en || ""}`), ...(result ? ["الفعلي (أساسية)\nCounted", "الرصيد الدفتري\nBook", "الفرق\nVariance"] : []), "ملاحظات\nNotes"];
+  const NC = head.length, last = NC - 1, kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1));
+  const sn = invStoreName(r.store, cfg, r.branch), co = L(s.company, s.company_en), br = r.branch || invFactoryBr(), brT = invBrTitle(r);
+  const dateTxt = r.date || INV_DOTS_D;
+  const intro = `إنه في يوم ............ الموافق ${r.date || "...... / ...... / ......"}م، وبناءً على قرار تشكيل لجان الجرد ${r.kind === "year" ? "السنوي " : ""}لمخزون ${co} عن السنة المالية ${r.fy || ""}، اجتمعت لجنة الجرد ب${brT} وبحضور أمين المستودع، وذلك لإجراء الجرد الفعلي لأصناف المخزون الموجودة في المستودع (${r.store}) — ${sn}، وحصرها وعدّها بوحدات العدّ المعتمدة وتسجيل أرقام الباتشات وتواريخ الصلاحية، تمهيداً لمطابقتها مع الأرصدة الدفترية المسجلة بالنظام وإثبات الفروقات إن وُجدت. وقد بدأت اللجنة أعمالها في تمام الساعة ............ وفقاً للبيانات والإجراءات التالية:`;
+  // أعمدة شبكة البيانات: (عنوان | قيمة) × 3
+  const g = [[0, 1], [2, 2], [3, 4], [5, 6], [7, Math.min(7 + 1, last - 2)], [Math.min(7 + 2, last - 1), last]];
+  const info = [
+    [["رقم الجرد\nCount no", r.no], ["الفرع\nBranch", `${br} • ${invBrName(br)}`], ["المستودع\nStore", `(${r.store}) ${sn}`]],
+    [["تاريخ الجرد\nCount date", dateTxt], ["نوع الجرد\nType", kind], ["السنة المالية\nFiscal year", String(r.fy || "")]],
+    [["أمين المستودع\nStore keeper", r.keeper || "................................"], ["رئيس لجنة الجرد\nChair", r.chair || "................................"], ["إجمالي عدد الأصناف\nItems", String(r.lines.length)]],
+    [["وقت البدء\nStart time", "......... : ........."], ["وقت الانتهاء\nEnd time", "......... : ........."], ["عدد صفحات المحضر\nPages", "........."]]];
+  const blank = () => Array(NC).fill("");
   const aoa = [[co], [result ? "محضر جرد المخزون الفعلي — النتيجة / Physical stock count minutes — result" : "محضر جرد المخزون الفعلي / Physical stock count minutes"],
-    [`المستودع (${r.store}) — ${sn} — كما في ${r.date}م — ${kind} — السنة المالية ${r.fy || ""}`], [intro], [],
-    ["رقم الجرد / Count no", "", r.no, "", "كود المخزن / Store code", String(r.store), "اسم المستودع / Store name", "", sn],
-    ["تاريخ الجرد / Count date", "", r.date, "", "نوع الجرد / Type", kind, "إجمالي عدد الأصناف / Items", "", r.lines.length],
-    ["أمين المستودع / Keeper", "", r.keeper || "", "", "رئيس اللجنة / Chair", r.chair || "", "وقت البدء / الانتهاء", "", "............ / ............"],
-    ["إجراءات وتعليمات الجرد / Instructions:\n" + cfg.steps.map((x, i) => `${i + 1}. ${x}`).join("\n")], [],
-    [`المستودع (${r.store}) — ${sn}   |   عدد الأصناف: ${r.lines.length}   |   أمين المستودع: ${r.keeper || "........................"}`],
-    [...INV_HEAD.map(() => ""), ...us.map(u => String(u.code)), ...(result ? ["", "", ""] : []), ""], head];
+    [`${brT} — المستودع (${r.store}) ${sn} — كما في ${r.date || "...... / ...... / ......"}م — ${kind} — السنة المالية ${r.fy || ""}`], [intro], []];
+  const I0 = aoa.length;
+  info.forEach(row => { const a = blank(); row.forEach(([lb, v], k) => { a[g[k * 2][0]] = lb; a[g[k * 2 + 1][0]] = v; }); aoa.push(a); });
+  const IS = aoa.length; aoa.push(["إجراءات وتعليمات الجرد / Instructions:\n" + cfg.steps.map((x, i) => `${i + 1}. ${x}`).join("\n")], []);
+  const BAND = aoa.length; aoa.push([`${brT}   |   المستودع (${r.store}) — ${sn}   |   عدد الأصناف: ${r.lines.length}   |   أمين المستودع: ${r.keeper || "........................"}`]);
+  aoa.push([...INV_HEAD.map(() => ""), ...us.map(u => String(u.code)), ...(result ? ["", "", ""] : []), ""], head);
   const H = aoa.length - 1, blocks = []; let n = 0;
-  const addLine = (ln, cl) => {
-    const rs = Math.max(r.rows || 2, (ln.rows || []).length), start = aoa.length; n++;
+  calc.forEach(cl => {
+    const rs = Math.max(r.rows || 3, (cl.rows || []).length), start = aoa.length; n++;
     for (let i = 0; i < rs; i++) {
-      const x = (ln.rows || [])[i] || {};
-      aoa.push([i === 0 ? n : "", String(r.store), String(ln.item), ln.name, ln.uname, String(ln.ucode || ""), x.batch || "", x.exp || "", ...us.map(u => x.q && x.q[u.code] != null && x.q[u.code] !== "" ? num(x.q[u.code]) : ""),
-        ...(result ? (i === 0 ? [cl.counted == null ? "" : cl.counted, num(cl.sys), cl.diff == null ? "" : cl.diff] : ["", "", ""]) : []), x.note || ""]);
+      const x = (cl.rows || [])[i] || {};
+      aoa.push([i === 0 ? n : "", i === 0 ? String(cl.item) : "", i === 0 ? cl.name : "", i === 0 ? cl.uname : "", i === 0 ? String(cl.ucode || "") : "", x.batch || "", x.exp || "", ...us.map(u => x.q && x.q[u.code] != null && x.q[u.code] !== "" ? num(x.q[u.code]) : ""),
+        ...(result ? (i === 0 ? [cl.counted == null ? "" : cl.counted, cl.sys == null ? "—" : num(cl.sys), cl.diff == null ? "" : cl.diff] : ["", "", ""]) : []), x.note || ""]);
     }
-    blocks.push([start, aoa.length - 1]);
-  };
-  calc.forEach(cl => addLine(cl, cl));
+    blocks.push([start, aoa.length - 1, n]);
+  });
   const xs = aoa.length; aoa.push(["أصناف موجودة فعلياً وغير مدرجة بالكشف / Items found but not listed"]);
-  for (let i = 0; i < (cfg.extra || 0); i++) aoa.push([++n, String(r.store), "", "", "", "", "", "", ...us.map(() => ""), ...(result ? ["", "", ""] : []), ""]);
-  aoa.push([], ["رئيس لجنة الجرد / Chair", "", "", "عضو اللجنة / Member", "", "عضو اللجنة / Member", "", "", "أمين المستودع / Keeper"], [r.chair || "", "", "", r.m1 || "", "", r.m2 || "", "", "", r.keeper || ""], ["التوقيع: ..................", "", "", "التوقيع: ..................", "", "التوقيع: ..................", "", "", "التوقيع: .................."]);
+  for (let i = 0; i < (cfg.extra || 0); i++) aoa.push([++n, "", "", "", "", "", "", ...us.map(() => ""), ...(result ? ["", "", ""] : []), ""]);
+  aoa.push([]); const sg = aoa.length;
+  const sq = [[0, 2], [3, 5], [6, Math.max(6, Math.floor((6 + last) / 2))], [Math.max(7, Math.floor((6 + last) / 2) + 1), last]];
+  const sgRow = v => { const a = blank(); sq.forEach((q, k) => a[q[0]] = v[k]); return a; };
+  aoa.push(sgRow(["رئيس لجنة الجرد / Chair", "عضو اللجنة / Member", "عضو اللجنة / Member", "أمين المستودع / Store keeper"]), sgRow([r.chair || "", r.m1 || "", r.m2 || "", r.keeper || ""]), sgRow(["التوقيع: ....................", "التوقيع: ....................", "التوقيع: ....................", "التوقيع: ...................."]));
   const ws = X.utils.aoa_to_sheet(aoa);
-  // نصوص الأكواد كنص
-  for (let R = H + 1; R < aoa.length; R++) [1, 2, 5].forEach(c => { const a = X.utils.encode_cell({ r: R, c }); if (ws[a] && ws[a].v !== "") ws[a] = { t: "s", v: String(ws[a].v) }; });
-  const last = NC - 1, mg = (r0, c0, r1, c1) => (ws["!merges"] = ws["!merges"] || []).push({ s: { r: r0, c: c0 }, e: { r: r1, c: c1 } });
-  [0, 1, 2, 3, 8, 10, xs].forEach(R => mg(R, 0, R, last));
-  [5, 6, 7].forEach(R => { mg(R, 0, R, 1); mg(R, 2, R, 3); mg(R, 6, R, 7); mg(R, 8, R, last); });
-  const sg = aoa.length - 3; [sg, sg + 1, sg + 2].forEach(R => { mg(R, 0, R, 2); mg(R, 3, R, 4); mg(R, 5, R, 7); mg(R, 8, R, last); });
-  const NAVY = "1F3A5F", LT = "E8EEF6", bd = (w = "thin", c = "9AA8B8") => ({ style: w, color: { rgb: c } });
-  const B = { top: bd(), bottom: bd(), left: bd(), right: bd() }, F = "Tajawal";
+  for (let R = H + 1; R < aoa.length; R++) [1, 4].forEach(c => { const a = X.utils.encode_cell({ r: R, c }); if (ws[a] && ws[a].v !== "") ws[a] = { t: "s", v: String(ws[a].v) }; });
+  const mg = (r0, c0, r1, c1) => { if (r1 > r0 || c1 > c0) (ws["!merges"] = ws["!merges"] || []).push({ s: { r: r0, c: c0 }, e: { r: r1, c: c1 } }); };
+  [0, 1, 2, 3, IS, BAND, xs].forEach(R => mg(R, 0, R, last));
+  for (let k = 0; k < 4; k++) g.forEach(([a, b]) => mg(I0 + k, a, I0 + k, b));
+  [sg, sg + 1, sg + 2].forEach(R => sq.forEach(([a, b]) => mg(R, a, R, b)));
+  blocks.forEach(([a, b]) => { [0, 1, 2, 3, 4].forEach(c => mg(a, c, b, c)); if (result) [0, 1, 2].forEach(k => mg(a, INV_HEAD.length + us.length + k, b, INV_HEAD.length + us.length + k)); });
+  const G = INV_G, bd = (w = "thin", c = G.line) => ({ style: w, color: { rgb: c } }), B = { top: bd(), bottom: bd(), left: bd(), right: bd() }, F = "Tajawal", BOX = { top: bd("medium", G.dark), bottom: bd("medium", G.dark), left: bd("medium", G.dark), right: bd("medium", G.dark) };
   const st = (R, C, o) => { const a = X.utils.encode_cell({ r: R, c: C }); ws[a] = ws[a] || { t: "s", v: "" }; ws[a].s = o; };
+  const lblC = new Set([g[0][0], g[0][1], g[2][0], g[2][1], g[4][0], g[4][1]].flatMap((c, i, A) => i % 2 ? [] : Array.from({ length: A[i + 1] - c + 1 }, (_, k) => c + k)));
   for (let C = 0; C <= last; C++) {
-    st(0, C, { font: { name: F, sz: 12, bold: true, color: { rgb: "1C5596" } }, alignment: { horizontal: "center" } });
-    st(1, C, { font: { name: F, sz: 18, bold: true, color: { rgb: NAVY } }, alignment: { horizontal: "center", vertical: "center" } });
-    st(2, C, { font: { name: F, sz: 12, bold: true }, alignment: { horizontal: "center" }, border: { bottom: bd("medium", NAVY) } });
-    st(3, C, { font: { name: F, sz: 10 }, alignment: { wrapText: true, vertical: "top", horizontal: "right", readingOrder: 2 }, border: { top: bd("medium", NAVY), bottom: bd("medium", NAVY), left: bd("medium", NAVY), right: bd("medium", NAVY) } });
-    [5, 6, 7].forEach(R => st(R, C, { font: { name: F, sz: 10, bold: [0, 1, 4, 6, 7].includes(C) }, fill: [0, 1, 4, 6, 7].includes(C) ? { fgColor: { rgb: LT } } : undefined, alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: B }));
-    st(8, C, { font: { name: F, sz: 10 }, alignment: { wrapText: true, vertical: "top", horizontal: "right", readingOrder: 2 }, border: { top: bd("medium", NAVY), bottom: bd("medium", NAVY), left: bd("medium", NAVY), right: bd("medium", NAVY) } });
-    st(10, C, { font: { name: F, sz: 12, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: NAVY } }, alignment: { horizontal: "right", vertical: "center", readingOrder: 2 } });
-    st(H - 1, C, { font: { name: F, sz: 9, color: { rgb: "56707F" } }, fill: { fgColor: { rgb: LT } }, alignment: { horizontal: "center" }, border: B });
-    st(H, C, { font: { name: F, sz: 10, bold: true, color: { rgb: NAVY } }, fill: { fgColor: { rgb: "D5E0EE" } }, alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: B });
-    st(xs, C, { font: { name: F, sz: 11, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: "B5651D" } }, alignment: { horizontal: "right", readingOrder: 2 } });
-    [sg, sg + 1, sg + 2].forEach((R, k) => st(R, C, { font: { name: F, sz: 10, bold: k === 0 }, fill: k === 0 ? { fgColor: { rgb: LT } } : undefined, alignment: { horizontal: "center", vertical: "center" }, border: B }));
+    st(0, C, { font: { name: F, sz: 12, bold: true, color: { rgb: G.mid } }, alignment: { horizontal: "center" } });
+    st(1, C, { font: { name: F, sz: 18, bold: true, color: { rgb: G.dark } }, alignment: { horizontal: "center", vertical: "center" } });
+    st(2, C, { font: { name: F, sz: 12, bold: true, color: { rgb: G.dark } }, alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: { bottom: bd("medium", G.dark) } });
+    st(3, C, { font: { name: F, sz: 10 }, alignment: { wrapText: true, vertical: "top", horizontal: "right", readingOrder: 2 }, border: BOX });
+    for (let k = 0; k < 4; k++) st(I0 + k, C, { font: { name: F, sz: lblC.has(C) ? 9.5 : 11, bold: true, color: { rgb: lblC.has(C) ? G.dark : "111111" } }, fill: lblC.has(C) ? { fgColor: { rgb: G.light } } : undefined, alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: B });
+    st(IS, C, { font: { name: F, sz: 10 }, alignment: { wrapText: true, vertical: "top", horizontal: "right", readingOrder: 2 }, border: BOX });
+    st(BAND, C, { font: { name: F, sz: 12, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: G.dark } }, alignment: { horizontal: "right", vertical: "center", readingOrder: 2 } });
+    st(H - 1, C, { font: { name: F, sz: 9, color: { rgb: "5E7466" } }, fill: { fgColor: { rgb: G.faint } }, alignment: { horizontal: "center" }, border: B });
+    st(H, C, { font: { name: F, sz: 10, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: G.mid } }, alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: { top: bd("thin", "FFFFFF"), bottom: bd("thin", "FFFFFF"), left: bd("thin", "FFFFFF"), right: bd("thin", "FFFFFF") } });
+    st(xs, C, { font: { name: F, sz: 11, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: "9A6B1F" } }, alignment: { horizontal: "right", readingOrder: 2 } });
+    [sg, sg + 1, sg + 2].forEach((R, k) => st(R, C, { font: { name: F, sz: 10, bold: k < 2, color: { rgb: k === 0 ? G.dark : "111111" } }, fill: k === 0 ? { fgColor: { rgb: G.light } } : undefined, alignment: { horizontal: "center", vertical: "center" }, border: B }));
   }
-  const qtyC0 = INV_HEAD.length, qtyC1 = qtyC0 + us.length - 1;
-  const body = (R, end) => { for (let C = 0; C <= last; C++) st(R, C, { font: { name: F, sz: 10, bold: C === 0 }, alignment: { horizontal: C === 3 ? "left" : "center", vertical: "center", wrapText: C === last }, numFmt: C >= qtyC0 && C <= qtyC1 + (result ? 3 : 0) ? "#,##0.###" : undefined,
-    fill: (C >= qtyC0 && C <= qtyC1) || C === 6 || C === 7 ? { fgColor: { rgb: "FFFDF2" } } : undefined, border: { top: bd("hair", "B8C4D0"), left: bd(), right: bd(), bottom: end ? bd("medium", NAVY) : bd("hair", "B8C4D0") } }); };
-  blocks.forEach(([a, b]) => { for (let R = a; R <= b; R++) body(R, R === b); });
-  for (let R = xs + 1; R <= xs + (cfg.extra || 0); R++) body(R, false);
-  ws["!cols"] = [{ wch: 5 }, { wch: 8 }, { wch: 16 }, { wch: 40 }, { wch: 9 }, { wch: 8 }, { wch: 14 }, { wch: 13 }, ...us.map(() => ({ wch: 8 })), ...(result ? [{ wch: 13 }, { wch: 13 }, { wch: 11 }] : []), { wch: 28 }];
-  ws["!rows"] = []; ws["!rows"][1] = { hpt: 30 }; ws["!rows"][3] = { hpt: 62 }; ws["!rows"][8] = { hpt: 15 * (cfg.steps.length + 1) }; ws["!rows"][H] = { hpt: 32 }; [5, 6, 7].forEach(R => ws["!rows"][R] = { hpt: 22 });
+  const q0 = INV_HEAD.length, q1 = q0 + us.length - 1 + (result ? 3 : 0);
+  const body = (R, end, alt) => { for (let C = 0; C <= last; C++) st(R, C, { font: { name: F, sz: C === 2 ? 9 : 10, bold: C <= 1 }, alignment: { horizontal: C === 2 ? "left" : "center", vertical: "center", wrapText: C === 2 || C === last }, numFmt: C >= q0 && C <= q1 ? "#,##0.###" : undefined,
+    fill: alt ? { fgColor: { rgb: G.faint } } : undefined, border: { top: bd("hair", G.hair), left: bd("thin", G.line), right: bd("thin", G.line), bottom: end ? bd("medium", G.mid) : bd("hair", G.hair) } }); };
+  blocks.forEach(([a, b, k]) => { for (let R = a; R <= b; R++) body(R, R === b, k % 2 === 0); });
+  for (let R = xs + 1; R <= xs + (cfg.extra || 0); R++) body(R, true, (R - xs) % 2 === 0);
+  ws["!cols"] = [{ wch: 5 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 7 }, { wch: 15 }, { wch: 14 }, ...us.map(() => ({ wch: 10 })), ...(result ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }] : []), { wch: 24 }];
+  ws["!rows"] = []; ws["!rows"][1] = { hpt: 30 }; ws["!rows"][2] = { hpt: 22 }; ws["!rows"][3] = { hpt: 66 }; for (let k = 0; k < 4; k++) ws["!rows"][I0 + k] = { hpt: 32 };
+  ws["!rows"][IS] = { hpt: 15 * (cfg.steps.length + 1) }; ws["!rows"][BAND] = { hpt: 22 }; ws["!rows"][H] = { hpt: 32 }; blocks.forEach(([a, b]) => { for (let R = a; R <= b; R++) ws["!rows"][R] = { hpt: 20 }; }); ws["!rows"][sg + 1] = { hpt: 26 }; ws["!rows"][sg + 2] = { hpt: 26 };
   const wb = X.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] };
-  X.utils.book_append_sheet(wb, ws, `${r.store}-${result ? "نتيجة" : "جرد"}`.slice(0, 31));
+  X.utils.book_append_sheet(wb, ws, `${br}-${r.store} ${invBrName(br)}`.slice(0, 31));
   X.writeFile(wb, `${result ? "Count_Result" : "Count_Sheet"}_${r.no}.xlsx`); Store.log("export", "inv", r.no, result ? "result xlsx" : "sheet xlsx");
 }
 
 /* ---------- الاستيراد بعد التكملة ---------- */
+const invFx = d => {
+  if (d instanceof Date && !isNaN(d)) { const z = new Date(d.getTime() + 12 * 36e5); return `${z.getUTCFullYear()}-${String(z.getUTCMonth() + 1).padStart(2, "0")}-${String(z.getUTCDate()).padStart(2, "0")}`; }
+  const t = String(d ?? "").trim(); if (!/\d/.test(t)) return "";
+  const m = t.replace(/[٠-٩]/g, c => "٠١٢٣٤٥٦٧٨٩".indexOf(c)).match(/(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,4})/);
+  if (!m) return t; let [a, b, c] = [m[1], m[2], m[3]]; if (a.length === 4) return `${a}-${b.padStart(2, "0")}-${c.padStart(2, "0")}`; if (c.length === 4) return `${c}-${b.padStart(2, "0")}-${a.padStart(2, "0")}`; return t;
+};
 async function invImport(file, target) {
   try {
     const wb = XLSX.read(await file.arrayBuffer(), { cellDates: true });
@@ -269,71 +309,81 @@ async function invImport(file, target) {
     if (hi < 0) return toast(L("الملف ليس قائمة جرد من الموقع (لم يُعثر على عمودي «كود الصنف» و«رقم الباتش»)", "Not a count sheet from the site"), 6000);
     const head = rows[hi].map(c => String(c).split("\n")[0].trim()), codes = (rows[hi - 1] || []).map(c => String(c).trim());
     const ci = k => head.findIndex(h => norm(h) === norm(k));
-    const cItem = ci("كود الصنف"), cName = ci("اسم الصنف"), cBat = ci("رقم الباتش"), cExp = ci("تاريخ الصلاحية"), cNote = ci("ملاحظات"), cSt = ci("كود المخزن");
+    const cItem = ci("كود الصنف"), cName = ci("اسم الصنف"), cBat = ci("رقم الباتش"), cExp = ci("تاريخ الصلاحية"), cNote = ci("ملاحظات");
     const cfg = invCfg();
-    // أعمدة الوحدات: بالكود في السطر أعلى العناوين، أو بالاسم
     const uCols = head.map((h, i) => { const byC = codes[i] && cfg.units.find(u => String(u.code) === codes[i]); const byN = cfg.units.find(u => u.name === h); return (byC || byN) && i > cExp ? [i, (byC || byN).code] : null; }).filter(Boolean);
-    // رقم الجرد من رأس الملف
-    let no = ""; rows.slice(0, hi).forEach(x => x.forEach(c => { const m = String(c).match(/INV-\d+-\d{4}-\d+/); if (m && !no) no = m[0]; }));
+    // رقم الجرد وتاريخه (الذي تكتبه اللجنة) من رأس الملف
+    let no = "", date = "";
+    rows.slice(0, hi).forEach(x => x.forEach((c, i) => {
+      const m = String(c).match(/INV(?:-\d+){3,4}/); if (m && !no) no = m[0];
+      if (!date && String(c).trim().startsWith("تاريخ الجرد")) { const v = x.slice(i + 1).find(y => y !== "" && y != null); if (v != null) date = invFx(v); }
+    }));
     const r = target || Store.get("inv", no);
     if (!r) return toast(L("لم يُعثر على قائمة الجرد ", "Count list not found ") + (no || ""), 6000);
     if (r.status === "approved") return toast(L("المحضر معتمد ولا يمكن تعديله", "Approved — locked"), 5000);
     if (target && no && no !== r.no && !await ask(L(`الملف خاص بالجرد ${no} وليس ${r.no}. متابعة الاستيراد؟`, `File is for ${no}, not ${r.no}. Continue?`))) return;
-    const fx = d => d instanceof Date ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : String(d ?? "").trim();
-    const map = new Map(r.lines.map(ln => [String(ln.item), { ...ln, rows: [] }])), extra = []; let nRows = 0, stops = 0;
+    const map = new Map(r.lines.map(ln => [String(ln.item), { ...ln, rows: [] }])), extra = []; let nRows = 0, cur = "", curName = "";
     for (let i = hi + 1; i < rows.length; i++) {
-      const x = rows[i], it = String(x[cItem] ?? "").trim();
+      const x = rows[i];
       if (String(x[0]).includes("رئيس لجنة")) break;
+      if (String(x[0]).startsWith("أصناف موجودة")) { cur = ""; continue; }
+      // الكود والاسم في أول سطر من الصنف فقط (خلايا مدمجة)، فالأسطر التالية تتبع آخر صنف
+      if (String(x[0]).trim() !== "" || String(x[cItem] ?? "").trim() !== "") { cur = String(x[cItem] ?? "").trim(); curName = String(x[cName] ?? "").trim(); }
+      const it = cur;
       if (!it) continue;
       const q = {}; uCols.forEach(([c, code]) => { const v = x[c]; if (v !== "" && v != null) q[code] = num(v); });
-      const y = { batch: String(x[cBat] ?? "").trim(), exp: fx(x[cExp]), q, note: cNote >= 0 ? String(x[cNote] ?? "").trim() : "" };
+      const y = { batch: String(x[cBat] ?? "").trim(), exp: invFx(x[cExp]), q, note: cNote >= 0 ? String(x[cNote] ?? "").trim() : "" };
       if (!y.batch && !y.exp && !Object.keys(q).length && !y.note) continue;
       let ln = map.get(it);
       if (!ln) {
-        const p = Store.get("products", it), mt = Store.get("materials", it), base = { kind: p ? "fg" : "raw", item: it, name: (p || mt || {}).name || String(x[cName] || ""), unit: (p || mt || {}).unit || "", extra: true, rows: [] };
+        const p = Store.get("products", it), mt = Store.get("materials", it), base = { kind: p ? "fg" : "raw", item: it, name: (p || mt || {}).name || curName, unit: (p || mt || {}).unit || "", extra: true, rows: [] };
         ln = { ...base, ...invBaseUnit(base, cfg) }; if (!ln.uname && Object.keys(q).length) { const u0 = invU(cfg, Object.keys(q)[0]); ln.uname = u0.name; ln.ucode = u0.code; }
-        ln.sys = p || mt ? invSys(ln) : 0; map.set(it, ln); extra.push(it);
+        ln.sys = r.book !== false && (p || mt) ? invSys(ln) : null; map.set(it, ln); extra.push(it);
       }
       ln.rows.push(y); nRows++;
     }
-    r.lines = [...map.values()]; r.status = "counted"; r.imported_at = nowIso(); r.imported_by = me.full_name; (r.history = r.history || []).push({ st: "counted", at: nowIso(), by: me.full_name, note: file.name });
+    r.lines = [...map.values()]; if (date) r.date = date; r.status = "counted"; r.imported_at = nowIso(); r.imported_by = me.full_name; (r.history = r.history || []).push({ st: "counted", at: nowIso(), by: me.full_name, note: file.name });
     await Store.put("inv", r); Store.log("import", "inv", r.no, `${nRows} rows, extra ${extra.length}`);
-    toast(L(`✓ تم استيراد ${nRows} سطر${extra.length ? ` • ${extra.length} صنف إضافي` : ""}`, `✓ Imported ${nRows} rows${extra.length ? ` • ${extra.length} extra items` : ""}`), 5000);
+    toast(L(`✓ تم استيراد ${nRows} سطر${extra.length ? ` • ${extra.length} صنف إضافي` : ""}${date ? ` • تاريخ الجرد ${date}` : ""}`, `✓ Imported ${nRows} rows${extra.length ? ` • ${extra.length} extra items` : ""}`), 5000);
     INV_SEL = r.id; go("reports", "inv"); route(true);
   } catch (e) { console.error(e); toast(L("تعذر قراءة الملف: ", "Cannot read file: ") + e.message, 6000); }
 }
 
 /* ---------- PDF / طباعة: صفحة A4 لكل مجموعة أصناف مع التوقيعات أسفل كل صفحة ---------- */
 function invPages(r, result) {
-  const cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), s = S(), sn = invStoreName(r.store, cfg);
-  const per = cfg.per_page || 16, items = calc.slice(), pages = [];
-  for (let i = 0; i < Math.max(1, items.length); i += per) pages.push(items.slice(i, i + per));
+  const cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), sn = invStoreName(r.store, cfg, r.branch), brT = invBrTitle(r);
+  // تقسيم الصفحات حسب عدد الأسطر الذي يسعه A4 (عرضي أو طولي) حتى لا يصغر الجدول
+  const land = us.length + (result ? 3 : 0) > 8, budget = land ? 24 : 40, cap = cfg.per_page || 16, pages = [];
+  let pgI = [], used = 0, lim = budget - (land ? 11 : 10);
+  calc.forEach(cl => { const rs = Math.max(r.rows || 3, (cl.rows || []).length); if (pgI.length && (used + rs > lim || pgI.length >= cap)) { pages.push(pgI); pgI = []; used = 0; lim = budget; } pgI.push(cl); used += rs; });
+  if (pgI.length || !pages.length) pages.push(pgI);
   if (cfg.extra) pages.push(null); // صفحة الأصناف الإضافية
-  const kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)), N = pages.length;
-  const sig = `<table class="iv-sig"><tr>${[[L("رئيس لجنة الجرد", "Committee chair"), r.chair], [L("عضو اللجنة", "Member"), r.m1], [L("عضو اللجنة", "Member"), r.m2], [L("أمين المستودع", "Store keeper"), r.keeper]].map(x => `<th>${esc(x[0])}</th>`).join("")}</tr><tr>${[r.chair, r.m1, r.m2, r.keeper].map(x => `<td><div>${esc(x || "")}</div><small>${L("التوقيع", "Signature")}</small></td>`).join("")}</tr></table>`;
-  const head = `<thead><tr><th rowspan="2">${L("م", "#")}</th><th rowspan="2">${L("كود الصنف", "Item code")}</th><th rowspan="2">${L("اسم الصنف", "Item name")}</th><th rowspan="2">${L("الوحدة", "Unit")}</th><th rowspan="2">${L("رقم الباتش", "Batch")}</th><th rowspan="2">${L("الصلاحية", "Expiry")}</th>${us.map(u => `<th class="uc">${esc(u.code)}</th>`).join("")}${result ? `<th rowspan="2">${L("الفعلي", "Counted")}</th><th rowspan="2">${L("الدفتري", "Book")}</th><th rowspan="2">${L("الفرق", "Var.")}</th>` : ""}<th rowspan="2">${L("ملاحظات", "Notes")}</th></tr><tr>${us.map(u => `<th>${esc(L(u.name, u.en || u.name))}</th>`).join("")}</tr></thead>`;
+  const kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)), N = pages.length, dtx = r.date || "........ / ........ / ........";
+  const sig = `<table class="iv-sig"><tr>${[L("رئيس لجنة الجرد", "Committee chair"), L("عضو اللجنة", "Member"), L("عضو اللجنة", "Member"), L("أمين المستودع", "Store keeper")].map(x => `<th>${esc(x)}</th>`).join("")}</tr><tr>${[r.chair, r.m1, r.m2, r.keeper].map(x => `<td><div>${esc(x || "")}</div><small>${L("التوقيع", "Signature")}</small></td>`).join("")}</tr></table>`;
+  const head = `<thead><tr><th rowspan="2">${L("م", "#")}</th><th rowspan="2">${L("كود الصنف", "Item code")}</th><th rowspan="2" class="nmh">${L("اسم الصنف", "Item name")}</th><th rowspan="2">${L("الوحدة", "Unit")}</th><th rowspan="2" class="bth">${L("رقم الباتش", "Batch")}</th><th rowspan="2" class="bth">${L("الصلاحية", "Expiry")}</th>${us.map(u => `<th class="uc">${esc(u.code)}</th>`).join("")}${result ? `<th rowspan="2">${L("الفعلي", "Counted")}</th><th rowspan="2">${L("الدفتري", "Book")}</th><th rowspan="2">${L("الفرق", "Var.")}</th>` : ""}<th rowspan="2">${L("ملاحظات", "Notes")}</th></tr><tr>${us.map(u => `<th>${esc(L(u.name, u.en || u.name))}</th>`).join("")}</tr></thead>`;
   let n = 0;
   return pages.map((pg, pi) => {
     let body = "";
     if (pg) pg.forEach(cl => {
-      const rs = Math.max(r.rows || 2, (cl.rows || []).length); n++;
+      const rs = Math.max(r.rows || 3, (cl.rows || []).length); n++; const alt = n % 2 === 0 ? " alt" : "";
       for (let i = 0; i < rs; i++) {
         const x = (cl.rows || [])[i] || {};
-        body += `<tr class="${i === rs - 1 ? "end" : ""}">${i === 0 ? `<td rowspan="${rs}" class="c"><b>${n}</b></td><td rowspan="${rs}" class="cd">${esc(cl.item)}</td><td rowspan="${rs}" class="nm">${esc(cl.name)}</td><td rowspan="${rs}" class="c">${esc(cl.uname)}<br><small>${esc(cl.ucode)}</small></td>` : ""}
+        body += `<tr class="${i === rs - 1 ? "end" : ""}${alt}">${i === 0 ? `<td rowspan="${rs}" class="c"><b>${n}</b></td><td rowspan="${rs}" class="cd"><b>${esc(cl.item)}</b></td><td rowspan="${rs}" class="nm">${esc(cl.name)}</td><td rowspan="${rs}" class="c">${esc(cl.uname)}<br><small>${esc(cl.ucode)}</small></td>` : ""}
           <td class="cd">${esc(x.batch || "")}</td><td class="c">${esc(x.exp || "")}</td>${us.map(u => `<td class="q">${x.q && x.q[u.code] != null && x.q[u.code] !== "" ? invQ(x.q[u.code]) : ""}</td>`).join("")}
-          ${result ? (i === 0 ? `<td rowspan="${rs}" class="q"><b>${cl.counted == null ? "—" : fmt(cl.counted, 2)}</b></td><td rowspan="${rs}" class="q">${fmt(cl.sys, 2)}</td><td rowspan="${rs}" class="q ${cl.diff < -0.0005 ? "neg" : cl.diff > 0.0005 ? "pos" : ""}">${cl.diff == null ? "—" : fmt(cl.diff, 2)}</td>` : "") : ""}<td class="nt">${esc(x.note || "")}</td></tr>`;
+          ${result ? (i === 0 ? `<td rowspan="${rs}" class="q"><b>${cl.counted == null ? "—" : fmt(cl.counted, 2)}</b></td><td rowspan="${rs}" class="q">${cl.sys == null ? "—" : fmt(cl.sys, 2)}</td><td rowspan="${rs}" class="q ${cl.diff < -0.0005 ? "neg" : cl.diff > 0.0005 ? "pos" : ""}">${cl.diff == null ? "—" : fmt(cl.diff, 2)}</td>` : "") : ""}<td class="nt">${esc(x.note || "")}</td></tr>`;
       }
     });
-    else for (let i = 0; i < cfg.extra; i++) body += `<tr class="end"><td class="c"><b>${++n}</b></td><td></td><td></td><td></td><td></td><td></td>${us.map(() => "<td></td>").join("")}${result ? "<td></td><td></td><td></td>" : ""}<td></td></tr>`;
+    else for (let i = 0; i < cfg.extra; i++) body += `<tr class="end${i % 2 ? " alt" : ""}"><td class="c"><b>${++n}</b></td><td></td><td></td><td></td><td></td><td></td>${us.map(() => "<td></td>").join("")}${result ? "<td></td><td></td><td></td>" : ""}<td></td></tr>`;
     const first = pi === 0;
-    const intro = first ? `<div class="iv-intro">${esc(`إنه في يوم ............ الموافق ${r.date}م، اجتمعت لجنة الجرد بحضور أمين المستودع لإجراء الجرد الفعلي لأصناف المستودع (${r.store}) — ${sn}، وحصرها وعدّها بوحدات العدّ المعتمدة وتسجيل أرقام الباتشات وتواريخ الصلاحية، تمهيداً لمطابقتها مع الأرصدة الدفترية بالنظام وإثبات الفروقات إن وُجدت.`)}</div>
-      <table class="iv-info"><tr><th>${L("رقم الجرد", "Count no")}</th><td>${esc(r.no)}</td><th>${L("كود المخزن", "Store code")}</th><td>${esc(r.store)}</td><th>${L("نوع الجرد", "Type")}</th><td>${esc(kind)}</td></tr>
-      <tr><th>${L("تاريخ الجرد", "Date")}</th><td>${esc(r.date)}</td><th>${L("إجمالي الأصناف", "Items")}</th><td>${r.lines.length}</td><th>${L("وقت البدء / الانتهاء", "Start / end")}</th><td>........ / ........</td></tr></table>
+    const intro = first ? `<div class="iv-intro">${esc(`إنه في يوم ............ الموافق ${r.date || "...... / ...... / ......"}م، اجتمعت لجنة الجرد ب${brT} وبحضور أمين المستودع لإجراء الجرد الفعلي لأصناف المستودع (${r.store}) — ${sn}، وحصرها وعدّها بوحدات العدّ المعتمدة وتسجيل أرقام الباتشات وتواريخ الصلاحية، تمهيداً لمطابقتها مع الأرصدة الدفترية بالنظام وإثبات الفروقات إن وُجدت.`)}</div>
+      <table class="iv-info"><tr><th>${L("رقم الجرد", "Count no")}</th><td>${esc(r.no)}</td><th>${L("الفرع", "Branch")}</th><td>${esc(r.branch || invFactoryBr())} • ${esc(invBrName(r.branch || invFactoryBr()))}</td><th>${L("نوع الجرد", "Type")}</th><td>${esc(kind)}</td></tr>
+      <tr><th>${L("تاريخ الجرد", "Date")}</th><td>${esc(dtx)}</td><th>${L("كود المخزن", "Store code")}</th><td>${esc(r.store)}</td><th>${L("إجمالي الأصناف", "Items")}</th><td>${r.lines.length}</td></tr>
+      <tr><th>${L("أمين المستودع", "Keeper")}</th><td>${esc(r.keeper || "....................")}</td><th>${L("رئيس اللجنة", "Chair")}</th><td>${esc(r.chair || "....................")}</td><th>${L("وقت البدء / الانتهاء", "Start / end")}</th><td>........ / ........</td></tr></table>
       <ol class="iv-steps">${cfg.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
     return withDoc(() => docHtml(result ? L("محضر جرد المخزون الفعلي — النتيجة", "Physical stock count — result") : L("محضر جرد المخزون الفعلي", "Physical stock count minutes"),
-      `<div class="iv">${intro}<div class="iv-band">${L("المستودع", "Store")} (${esc(r.store)}) — ${esc(sn)} <span>${pg ? "" : L("أصناف موجودة فعلياً وغير مدرجة بالكشف", "Items found but not listed")}</span></div>
+      `<div class="iv">${intro}<div class="iv-band"><b>${esc(brT)} • ${L("المستودع", "Store")} (${esc(r.store)}) — ${esc(sn)}</b> <span>${pg ? "" : L("أصناف موجودة فعلياً وغير مدرجة بالكشف", "Items found but not listed")}</span></div>
       <div class="iv-meta">${L("عدد الأصناف", "Items")}: <b>${r.lines.length}</b> | ${L("أمين المستودع", "Keeper")}: ${esc(r.keeper || "........................")}</div>
-      <table class="iv-t">${head}<tbody>${body}</tbody></table>${sig}</div>`, { no: r.no, sub: `${L("تاريخ الجرد", "Date")}: ${r.date} • ${L("صفحة", "Page")} ${pi + 1} ${L("من", "of")} ${N}` }).replace('<div class="doc"', `<div class="doc ivdoc${us.length + (result ? 3 : 0) > 8 ? " wide" : ""}" data-fit="1"`));
+      <table class="iv-t">${head}<tbody>${body}</tbody></table>${sig}</div>`, { no: r.no, sub: `${L("تاريخ الجرد", "Date")}: ${dtx} • ${L("صفحة", "Page")} ${pi + 1} ${L("من", "of")} ${N}` }).replace('<div class="doc"', `<div class="doc ivdoc${us.length + (result ? 3 : 0) > 8 ? " wide" : ""}" data-fit="1"`));
   });
 }
 async function invPdf(r, result) {
