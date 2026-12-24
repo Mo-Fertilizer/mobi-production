@@ -515,3 +515,13 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .eqrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border: 1px dashed #9cc9a8; background: #f2faf4; border-radius: 10px; min-height: 40px; }
 .eqrow .eq { background: #fff; border: 1px solid #cfe6d6; border-radius: 8px; padding: 3px 10px; font-size: 14px; } .eqrow .eq b { color: #1f7a45; font-size: 16px; direction: ltr; display: inline-block; }
 .eqrow .eq small { display: block; color: #6b7f74; font-size: 11px; } .eqrow .eqs { color: #9cc9a8; }
+.doc.ivdoc .iv-sig td { height: 74px; vertical-align: top; text-align: start; padding: 6px 10px; }
+.doc.ivdoc .iv-sig td .ln { border-bottom: 1px dotted #7FA88E; padding: 4px 0 2px; min-height: 22px; }
+.doc.ivdoc .iv-sig td .ln.sg { min-height: 30px; } .doc.ivdoc .iv-sig td .ln small { color: #5E7466; font-size: 10px; } .doc.ivdoc .iv-sig td .ln b { font-size: 11px; }
+.doc.ivdoc .dh .no { white-space: nowrap; }
+.doc.ivdoc .iv-var td { height: 24px; font-size: 11px; } .doc.ivdoc .iv-var tr.brh td { background: #DCEFE2; color: #1E5B3A; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc.ivdoc .iv-var tr.tot td { background: #1E5B3A; color: #fff; font-weight: 800; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.eqrow .eq.run { border-color: #18a2a2; background: #eefafa; } .eqrow .eq.run b { color: #0f6e6e; font-family: Consolas, monospace; }
+.vtbl .vin { width: 100%; min-width: 90px; padding: 5px 8px; border: 1px solid #cfe6d6; border-radius: 6px; background: #fbfefc; } .vtbl tr.vbr td { background: #e7f4eb; color: #1E5B3A; }
+.vtbl tfoot td { background: #1E5B3A; color: #fff; padding: 8px; }
+.doc.ivdoc .iv-var tr.alt td { background: #EEF7F1; }

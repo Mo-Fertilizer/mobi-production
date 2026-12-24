@@ -17,6 +17,9 @@ const INV_STEPS0 = [
 ];
 // فروع المخصبات: الرياض (المصنع) بها مخزن 11 و 12، والباقي مخزن 11 (إنتاج تام) فقط
 const INV_BR0 = [["1", ["11", "12"]], ["2", ["11"]], ["5", ["11"]], ["7", ["11"]], ["10", ["11"]], ["16", ["11"]]];
+// أمناء المستودعات (من قائمة انحرافات الجرد) — قابلة للتعديل من الإعدادات
+const INV_KEEP0 = { "1-11": "عقيل خان", "1-12": "عقيل خان", "2-11": "ابراهيم الشيمي", "5-11": "احمد علام", "7-11": "أسامة السبكي", "10-11": "عمرو النعناعي", "16-11": "عبدالهادي" };
+const invKeeper = (cfg, br, st) => { const k = `${br}-${st}`, m = cfg.keeper || {}; return m[k] ?? (String(br) === invFactoryBr() && m[st] ? m[st] : INV_KEEP0[k] || ""); };
 const invFactoryBr = () => String(S().branch_code || "1");
 const invBrName = code => brNameOf(code) || code;
 const INV_NAME = { "11": ["مستودع المنتج التام — المخصبات الزراعية", "Finished goods store — fertilizers"], "12": ["مستودع الخامات ومواد التعبئة — المخصبات الزراعية", "Raw & packing materials store — fertilizers"] };
@@ -30,7 +33,7 @@ function invCfg() {
 }
 const invStoreName = (st, cfg, br) => { const base = (cfg || invCfg()).store_name[st] || L(...(INV_NAME[st] || ["مستودع " + st, "Store " + st])); return br && String(br) !== invFactoryBr() ? base.replace(/\s*—\s*المخصبات الزراعية$/, "") + ` — ${L("فرع", "Branch")} ${invBrName(br)}` : base; };
 const invBrTitle = r => `${L("فرع", "Branch")} ${invBrName(r.branch || invFactoryBr())} — ${L("رقم", "No.")} (${r.branch || invFactoryBr()})`;
-const invAll = () => Store.list("inv").filter(r => r.id !== "cfg").sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")) || brCmp(a.branch, b.branch) || String(a.store).localeCompare(String(b.store)));
+const invAll = () => Store.list("inv").filter(r => r.id !== "cfg" && !String(r.id).startsWith("var-")).sort((a, b) => brCmp(a.branch || "1", b.branch || "1") || String(a.store).localeCompare(String(b.store)) || String(b.at || "").localeCompare(String(a.at || "")));
 const invU = (cfg, code) => cfg.units.find(u => String(u.code) === String(code)) || { code, name: code, en: code };
 // وحدة الصنف الأساسية في الموقع ← وحدة المتكامل (اسم + كود)
 function invBaseUnit(it, cfg) {
@@ -71,7 +74,7 @@ async function invCreate(o) {
   const book = br === invFactoryBr();
   const lines = invItems(o.store, cfg).map(it => { const b = invBaseUnit(it, cfg), ln = { ...it, ...b, rows: [] }; ln.sys = book ? invSys(ln) : null; return ln; });
   const r = { id: no, no, seq: n, branch: br, branch_name: invBrName(br), store: String(o.store), date: o.date || "", kind: o.kind || "year", fy: o.fy || yr, status: "draft", rows: cfg.rows, book, units: (cfg.st[o.store] || INV_ST0[o.store] || INV_ST0["12"]).slice(),
-    keeper: o.keeper ?? (book ? cfg.keeper[o.store] || "" : ""), chair: o.chair ?? cfg.chair, m1: o.m1 ?? cfg.m1, m2: o.m2 ?? cfg.m2, notes: o.notes || "", lines, created_by: me.email, created_by_name: me.full_name, at: nowIso(), history: [{ st: "draft", at: nowIso(), by: me.full_name }] };
+    keeper: o.keeper ?? invKeeper(cfg, br, o.store), chair: o.chair ?? cfg.chair, m1: o.m1 ?? cfg.m1, m2: o.m2 ?? cfg.m2, notes: o.notes || "", lines, created_by: me.email, created_by_name: me.full_name, at: nowIso(), history: [{ st: "draft", at: nowIso(), by: me.full_name }] };
   await Store.put("inv", r); Store.log("create", "inv", no, `${lines.length} items`); return r;
 }
 // إجمالي المعدود بالوحدة الأساسية لكل صنف + الفرق
@@ -90,11 +93,13 @@ const invStLbl = s => ({ draft: [L("قائمة جرد — لم تُستورد ا
 let INV_SEL = null, INV_FB = "";
 VIEW_FN["reports/inv"] = (m) => {
   const cfg = invCfg(), all = invAll();
+  if (INV_SEL === "__var") return invVarView(m);
   if (INV_SEL && Store.get("inv", INV_SEL)) return invView(m, Store.get("inv", INV_SEL));
   INV_SEL = null;
   const brs = cfg.branches;
   m.innerHTML = `<div class="card"><h2>📋 ${L("قوائم ومحاضر الجرد — المخصبات الزراعية", "Stock count lists & minutes — fertilizers")}
-      <span class="act">${canInv() ? `<button class="btn sm" id="ivNew">➕ ${L("إنشاء قوائم جرد", "New count lists")}</button><button class="btn sm ghost" id="ivImp">📥 ${L("استيراد ملف جرد مكتمل", "Import filled count file")}</button><button class="btn sm ghost" id="ivCfg">⚙️ ${L("إعدادات الجرد", "Count settings")}</button>` : ""}</span></h2>
+      <span class="act">${canInv() ? `<button class="btn sm" id="ivNew">➕ ${L("إنشاء قوائم جرد", "New count lists")}</button><button class="btn sm ghost" id="ivImp">📥 ${L("استيراد ملف جرد مكتمل", "Import filled count file")}</button><button class="btn sm ghost" id="ivCfg">⚙️ ${L("إعدادات الجرد", "Count settings")}</button>` : ""}
+      ${can("x.export") ? `<button class="btn sm ghost" id="ivAX">📗 ${L("تصدير كل القوائم Excel", "Export all Excel")}</button><button class="btn sm ghost" id="ivAP">📕 ${L("تصدير كل القوائم PDF", "Export all PDF")}</button><button class="btn sm" id="ivVar">📊 ${L("قائمة انحرافات الجرد", "Count variance report")}</button>` : ""}</span></h2>
     <p class="note">${L("تُنشأ القوائم لفرع محدد أو لكل فروع المخصبات مرة واحدة: الرياض (المصنع) مخزن 11 و 12، وباقي الفروع مخزن 11 (إنتاج تام) فقط. لكل صنف 3 أسطر لرقم الباتش وتاريخ الصلاحية والكمية في عمود الوحدة بكود المتكامل. صدّر القائمة Excel أو PDF للجنة، ثم استورد ملف Excel بعد تكملته.", "Create lists for one branch or all fertilizer branches at once: Riyadh (factory) stores 11 & 12, other branches store 11 only. Export to Excel/PDF for the committee, then import the filled Excel.")}</p>
     <div class="kpis">${brs.map((b, i) => { const l = all.filter(r => (r.branch || invFactoryBr()) === b.code); return `<div class="kpi k${(i % 5) + 1}" data-fb="${esc(b.code)}" style="cursor:pointer;${INV_FB === b.code ? "outline:2px solid var(--turq,#18a2a2)" : ""}"><div class="l">${esc(b.code)} • ${esc(invBrName(b.code))}</div><div class="v">${l.length} <small>${L("قائمة", "lists")}</small></div><div class="l">${L("مخزن", "Store")} ${esc(b.stores.join(" + "))}</div></div>`; }).join("")}</div>
     <div class="toolbar mt"><select id="ivFB"><option value="">${L("كل الفروع", "All branches")}</option>${brs.map(b => `<option value="${esc(b.code)}" ${INV_FB === b.code ? "selected" : ""}>${esc(b.code)} • ${esc(invBrName(b.code))}</option>`).join("")}</select></div>
@@ -105,6 +110,8 @@ VIEW_FN["reports/inv"] = (m) => {
     { click: r => { INV_SEL = r.id; route(true); }, empty: L("لا توجد قوائم جرد بعد — اضغط «إنشاء قوائم جرد»", "No count lists yet") });
   $("ivFB").onchange = () => { INV_FB = $("ivFB").value; route(true); };
   $$("[data-fb]", m).forEach(k => k.onclick = () => { INV_FB = INV_FB === k.dataset.fb ? "" : k.dataset.fb; route(true); });
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+  on("ivAX", () => invExportAll("xlsx")); on("ivAP", () => invExportAll("pdf")); on("ivVar", () => { INV_SEL = "__var"; route(true); });
   if (!canInv()) return;
   $("ivNew").onclick = () => invNewDlg();
   $("ivCfg").onclick = () => invCfgDlg();
@@ -125,7 +132,7 @@ function invNewDlg() {
   const plan = () => { const bv = $("inB").value, sv = $("inS").value; const brs = bv === "*" ? cfg.branches : cfg.branches.filter(x => x.code === bv); const out = []; brs.forEach(x => x.stores.forEach(st => { if (sv === "*" || sv === st) out.push([x.code, st]); })); return out; };
   const fillS = () => { const bv = $("inB").value, sts = bv === "*" ? [...new Set(cfg.branches.flatMap(x => x.stores))] : (cfg.branches.find(x => x.code === bv) || { stores: ["11"] }).stores;
     $("inS").innerHTML = (sts.length > 1 ? `<option value="*">${L("كل مخازن الفرع", "All stores")} (${sts.join(" + ")})</option>` : "") + sts.map(st => `<option value="${st}">${st} • ${esc(invStoreName(st, cfg))}</option>`).join(""); };
-  const info = () => { const pl = plan(), one = pl.length === 1; $("inKp").disabled = !one; if (one) $("inKp").value = pl[0][0] === invFactoryBr() ? cfg.keeper[pl[0][1]] || "" : ""; else $("inKp").value = "";
+  const info = () => { const pl = plan(), one = pl.length === 1; $("inKp").disabled = !one; if (one) $("inKp").value = invKeeper(cfg, pl[0][0], pl[0][1]); else $("inKp").value = L("حسب الإعدادات لكل فرع", "per branch settings");
     $("inInfo").innerHTML = `${L("سيتم إنشاء", "Will create")} <b>${pl.length}</b> ${L("قائمة", "lists")}: ${pl.map(x => `${esc(invBrName(x[0]))} (${x[1]}) — ${invItems(x[1], cfg).length} ${L("صنف", "items")}`).join(" • ")}<br>${cfg.rows} ${L("أسطر لكل صنف", "rows per item")} • ${L("الرصيد الدفتري للمقارنة متاح لمخازن المصنع (فرع", "Book balance for comparison: factory stores only (branch")} ${esc(invBrName(invFactoryBr()))}) ${L("فقط", "")}`; };
   $("inB").onchange = () => { fillS(); info(); }; $("inS").onchange = info; fillS(); info();
   $("inGo").onclick = async () => {
@@ -142,15 +149,13 @@ function invCfgDlg() {
     <table class="tbl"><thead><tr><th>${L("كود الوحدة", "Unit code")}</th><th>${L("الاسم", "Name")}</th><th>English</th><th>${L("مخزن 11", "Store 11")}</th><th>${L("مخزن 12", "Store 12")}</th><th></th></tr></thead><tbody id="icU">${cfg.units.map(u => invCfgRow(u, cfg)).join("")}</tbody></table>
     <button class="btn xs ghost mt" id="icAdd">➕ ${L("إضافة وحدة", "Add unit")}</button>
     <h3 class="mt">${L("فروع المخصبات ومخازنها", "Fertilizer branches & stores")}</h3>
-    <table class="tbl"><thead><tr><th>${L("الفرع", "Branch")}</th><th>${L("مخزن 11", "Store 11")}</th><th>${L("مخزن 12", "Store 12")}</th></tr></thead><tbody id="icB">${branchesSorted().concat(BR_DEFAULT.filter(x => !Store.get("branches", x[0])).map(x => ({ code: x[0], name: x[1] }))).map(b => { const x = cfg.branches.find(y => y.code === String(b.code)); return `<tr data-b="${esc(b.code)}"><td>${esc(b.code)} • ${esc(b.name)}</td><td class="c"><input type="checkbox" data-s="11" ${x && x.stores.includes("11") ? "checked" : ""}></td><td class="c"><input type="checkbox" data-s="12" ${x && x.stores.includes("12") ? "checked" : ""}></td></tr>`; }).join("")}</tbody></table>
+    <table class="tbl"><thead><tr><th>${L("الفرع", "Branch")}</th><th>${L("مخزن 11", "Store 11")}</th><th>${L("أمين مستودع 11", "Keeper 11")}</th><th>${L("مخزن 12", "Store 12")}</th><th>${L("أمين مستودع 12", "Keeper 12")}</th></tr></thead><tbody id="icB">${branchesSorted().concat(BR_DEFAULT.filter(x => !Store.get("branches", x[0])).map(x => ({ code: x[0], name: x[1] }))).map(b => { const x = cfg.branches.find(y => y.code === String(b.code)); return `<tr data-b="${esc(b.code)}"><td>${esc(b.code)} • ${esc(b.name)}</td><td class="c"><input type="checkbox" data-s="11" ${x && x.stores.includes("11") ? "checked" : ""}></td><td><input data-kp="11" value="${esc(invKeeper(cfg, b.code, "11"))}"></td><td class="c"><input type="checkbox" data-s="12" ${x && x.stores.includes("12") ? "checked" : ""}></td><td><input data-kp="12" value="${esc(invKeeper(cfg, b.code, "12"))}"></td></tr>`; }).join("")}</tbody></table>
     <div class="form f3 mt">
       <div><label>${L("أسطر الباتش لكل صنف", "Batch rows per item")}</label><input id="icR" type="number" min="1" max="8" value="${cfg.rows}"></div>
       <div><label>${L("أسطر الأصناف الإضافية بنهاية الكشف", "Extra rows at the end")}</label><input id="icX" type="number" min="0" max="50" value="${cfg.extra}"></div>
       <div><label>${L("أصناف في صفحة PDF", "Items per PDF page")}</label><input id="icP" type="number" min="6" max="30" value="${cfg.per_page}"></div>
       <div><label>${L("اسم مخزن 11", "Store 11 name")}</label><input id="icN11" value="${esc(invStoreName("11", cfg))}"></div>
       <div><label>${L("اسم مخزن 12", "Store 12 name")}</label><input id="icN12" value="${esc(invStoreName("12", cfg))}"></div><div></div>
-      <div><label>${L("أمين مستودع 11", "Keeper 11")}</label><input id="icK11" value="${esc(cfg.keeper["11"] || "")}"></div>
-      <div><label>${L("أمين مستودع 12", "Keeper 12")}</label><input id="icK12" value="${esc(cfg.keeper["12"] || "")}"></div>
       <div><label>${L("رئيس لجنة الجرد", "Committee chair")}</label><input id="icC" value="${esc(cfg.chair)}"></div>
       <div><label>${L("عضو اللجنة", "Member")}</label><input id="icM1" value="${esc(cfg.m1)}"></div><div><label>${L("عضو اللجنة", "Member")}</label><input id="icM2" value="${esc(cfg.m2)}"></div>
     </div>
@@ -161,7 +166,7 @@ function invCfgDlg() {
   $("icSave").onclick = async () => {
     const units = [], st = { "11": [], "12": [] };
     $$("#icU tr").forEach(tr => { const g = k => tr.querySelector(`[data-k="${k}"]`); const u = { code: g("code").value.trim(), name: g("name").value.trim(), en: g("en").value.trim() }; if (!u.name) return; units.push(u); if (g("s11").checked) st["11"].push(u.code); if (g("s12").checked) st["12"].push(u.code); });
-    await Store.put("inv", { id: "cfg", units, st, rows: Math.max(1, +$("icR").value || 3), branches: $$("#icB tr").map(tr => ({ code: tr.dataset.b, stores: ["11", "12"].filter(k => tr.querySelector(`[data-s="${k}"]`).checked) })).filter(x => x.stores.length).sort((a, b) => brCmp(a.code, b.code)), extra: Math.max(0, +$("icX").value || 0), per_page: Math.max(6, +$("icP").value || 16), keeper: { "11": $("icK11").value.trim(), "12": $("icK12").value.trim() },
+    await Store.put("inv", { id: "cfg", units, st, rows: Math.max(1, +$("icR").value || 3), branches: $$("#icB tr").map(tr => ({ code: tr.dataset.b, stores: ["11", "12"].filter(k => tr.querySelector(`[data-s="${k}"]`).checked) })).filter(x => x.stores.length).sort((a, b) => brCmp(a.code, b.code)), extra: Math.max(0, +$("icX").value || 0), per_page: Math.max(6, +$("icP").value || 16), keeper: Object.fromEntries($$("#icB tr").flatMap(tr => ["11", "12"].map(k => [`${tr.dataset.b}-${k}`, tr.querySelector(`[data-kp="${k}"]`).value.trim()]))),
       chair: $("icC").value.trim(), m1: $("icM1").value.trim(), m2: $("icM2").value.trim(), steps: $("icS").value.split("\n").map(s => s.trim()).filter(Boolean), store_name: { "11": $("icN11").value.trim(), "12": $("icN12").value.trim() } });
     closeDlg(); toast(L("✓ تم الحفظ", "✓ Saved")); route(true);
   };
@@ -180,7 +185,7 @@ function invView(m, r) {
     <div class="kpis"><div class="kpi k4"><div class="l">${L("تاريخ الجرد", "Date")}</div><div class="v" style="font-size:18px">${esc(r.date || "—")}</div><div class="l">${esc(L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)))}</div></div>
       <div class="kpi k1"><div class="l">${L("الأصناف", "Items")}</div><div class="v">${r.lines.length}</div></div><div class="kpi k2"><div class="l">${L("أسطر الباتشات المسجلة", "Batch rows")}</div><div class="v">${nBat}</div></div>
       <div class="kpi k5"><div class="l">${L("أصناف بها فرق", "Items with variance")}</div><div class="v">${counted ? nDiff : "—"}</div></div><div class="kpi k3"><div class="l">${L("لم تُجرد", "Not counted")}</div><div class="v">${counted ? nMiss : "—"}</div></div></div>
-    ${r.book === false ? `<div class="sum">ℹ️ ${L("لا يوجد رصيد دفتري لمخازن هذا الفرع في الموقع (الأرصدة المسجلة لمخازن المصنع فقط)، لذلك يظهر الفعلي المعدود بدون فروقات.", "No book balance for this branch on the site (factory stores only), so counted quantities show without variance.")}</div>` : ""}
+    ${r.book === false ? `<div class="sum">ℹ️ ${L("لا يوجد رصيد دفتري لهذا الفرع في الموقع (الأرصدة المسجلة لمخازن المصنع فقط)، فيظهر الفعلي المعدود بدون فروقات. مبالغ الانحراف تُدخل يدوياً في «قائمة انحرافات الجرد».", "No book balance for this branch; variance amounts are entered manually in the variance report.")}</div>` : r.book_src ? `<div class="sum">📥 ${L("الرصيد الدفتري مستورد من المتكامل", "Book balance imported from ERP")} • ${dt(r.book_at)} • ${esc(r.book_file || "")}</div>` : ""}
     ${nConv ? `<div class="sum warn">⚠ ${nConv} ${L("صنف مُدخل بوحدة لا يوجد لها معامل تحويل للوحدة الأساسية — راجع عمود الملاحظات", "items counted in a unit with no conversion factor")}</div>` : ""}
     <div class="sum">${L("أمين المستودع", "Keeper")}: <b>${esc(r.keeper || "—")}</b> • ${L("رئيس اللجنة", "Chair")}: <b>${esc(r.chair || "—")}</b> • ${L("الأعضاء", "Members")}: ${esc([r.m1, r.m2].filter(Boolean).join("، ") || "—")}${r.imported_at ? ` • ${L("آخر استيراد", "Last import")}: ${dt(r.imported_at)} ${esc(r.imported_by || "")}` : ""}</div>
     <div class="toolbar"><input id="ivQ" class="grow" placeholder="${L("بحث بالكود أو الاسم أو الباتش", "Search code, name or batch")}"><select id="ivF"><option value="">${L("كل الأصناف", "All")}</option><option value="d">${L("بها فرق", "With variance")}</option><option value="n">${L("لم تُجرد", "Not counted")}</option><option value="x">${L("أصناف إضافية", "Extra items")}</option></select></div>
@@ -221,7 +226,12 @@ const INV_DOTS_D = "......... / ......... / .........";
 const INV_G = { dark: "1E5B3A", mid: "2E7D4F", light: "DCEFE2", faint: "EEF7F1", line: "9DBFA9", hair: "C9DDD0" };
 async function invXlsx(r, result) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const X = await xlsxStyled(), cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), s = S();
+  const X = await xlsxStyled(), wb = X.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] };
+  const { ws, name } = invSheet(X, r, result); X.utils.book_append_sheet(wb, ws, name);
+  X.writeFile(wb, `${result ? "Count_Result" : "Count_Sheet"}_${r.no}.xlsx`); Store.log("export", "inv", r.no, result ? "result xlsx" : "sheet xlsx");
+}
+function invSheet(X, r, result) {
+  const cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), s = S();
   const head = [...INV_HEAD, ...us.map(u => `${u.name}\n${u.en || ""}`), ...(result ? ["الفعلي (أساسية)\nCounted", "الرصيد الدفتري\nBook", "الفرق\nVariance"] : []), "ملاحظات\nNotes"];
   const NC = head.length, last = NC - 1, kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1));
   const sn = invStoreName(r.store, cfg, r.branch), co = L(s.company, s.company_en), br = r.branch || invFactoryBr(), brT = invBrTitle(r);
@@ -257,7 +267,7 @@ async function invXlsx(r, result) {
   aoa.push([]); const sg = aoa.length;
   const sq = [[0, 2], [3, 5], [6, Math.max(6, Math.floor((6 + last) / 2))], [Math.max(7, Math.floor((6 + last) / 2) + 1), last]];
   const sgRow = v => { const a = blank(); sq.forEach((q, k) => a[q[0]] = v[k]); return a; };
-  aoa.push(sgRow(["رئيس لجنة الجرد / Chair", "عضو اللجنة / Member", "عضو اللجنة / Member", "أمين المستودع / Store keeper"]), sgRow([r.chair || "", r.m1 || "", r.m2 || "", r.keeper || ""]), sgRow(["التوقيع: ....................", "التوقيع: ....................", "التوقيع: ....................", "التوقيع: ...................."]));
+  aoa.push(sgRow(["رئيس لجنة الجرد / Chair", "عضو اللجنة / Member", "عضو اللجنة / Member", "أمين المستودع / Store keeper"]), sgRow([r.chair, r.m1, r.m2, r.keeper].map(x => `الاسم / Name: ${x || "...................................."}`)), sgRow(Array(4).fill("التوقيع / Signature: ...................................")));
   const ws = X.utils.aoa_to_sheet(aoa);
   for (let R = H + 1; R < aoa.length; R++) [1, 4].forEach(c => { const a = X.utils.encode_cell({ r: R, c }); if (ws[a] && ws[a].v !== "") ws[a] = { t: "s", v: String(ws[a].v) }; });
   const mg = (r0, c0, r1, c1) => { if (r1 > r0 || c1 > c0) (ws["!merges"] = ws["!merges"] || []).push({ s: { r: r0, c: c0 }, e: { r: r1, c: c1 } }); };
@@ -288,10 +298,8 @@ async function invXlsx(r, result) {
   for (let R = xs + 1; R <= xs + (cfg.extra || 0); R++) body(R, true, (R - xs) % 2 === 0);
   ws["!cols"] = [{ wch: 5 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 7 }, { wch: 15 }, { wch: 14 }, ...us.map(() => ({ wch: 10 })), ...(result ? [{ wch: 12 }, { wch: 12 }, { wch: 11 }] : []), { wch: 24 }];
   ws["!rows"] = []; ws["!rows"][1] = { hpt: 30 }; ws["!rows"][2] = { hpt: 22 }; ws["!rows"][3] = { hpt: 66 }; for (let k = 0; k < 4; k++) ws["!rows"][I0 + k] = { hpt: 32 };
-  ws["!rows"][IS] = { hpt: 15 * (cfg.steps.length + 1) }; ws["!rows"][BAND] = { hpt: 22 }; ws["!rows"][H] = { hpt: 32 }; blocks.forEach(([a, b]) => { for (let R = a; R <= b; R++) ws["!rows"][R] = { hpt: 20 }; }); ws["!rows"][sg + 1] = { hpt: 26 }; ws["!rows"][sg + 2] = { hpt: 26 };
-  const wb = X.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] };
-  X.utils.book_append_sheet(wb, ws, `${br}-${r.store} ${invBrName(br)}`.slice(0, 31));
-  X.writeFile(wb, `${result ? "Count_Result" : "Count_Sheet"}_${r.no}.xlsx`); Store.log("export", "inv", r.no, result ? "result xlsx" : "sheet xlsx");
+  ws["!rows"][IS] = { hpt: 15 * (cfg.steps.length + 1) }; ws["!rows"][BAND] = { hpt: 22 }; ws["!rows"][H] = { hpt: 32 }; blocks.forEach(([a, b]) => { for (let R = a; R <= b; R++) ws["!rows"][R] = { hpt: 20 }; }); ws["!rows"][sg + 1] = { hpt: 40 }; ws["!rows"][sg + 2] = { hpt: 52 };
+  return { ws, name: `${br}-${r.store} ${invBrName(br)}`.replace(/[\\/?*\[\]:]/g, "").slice(0, 31) };
 }
 
 /* ---------- الاستيراد بعد التكملة ---------- */
@@ -359,7 +367,7 @@ function invPages(r, result) {
   if (pgI.length || !pages.length) pages.push(pgI);
   if (cfg.extra) pages.push(null); // صفحة الأصناف الإضافية
   const kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)), N = pages.length, dtx = r.date || "........ / ........ / ........";
-  const sig = `<table class="iv-sig"><tr>${[L("رئيس لجنة الجرد", "Committee chair"), L("عضو اللجنة", "Member"), L("عضو اللجنة", "Member"), L("أمين المستودع", "Store keeper")].map(x => `<th>${esc(x)}</th>`).join("")}</tr><tr>${[r.chair, r.m1, r.m2, r.keeper].map(x => `<td><div>${esc(x || "")}</div><small>${L("التوقيع", "Signature")}</small></td>`).join("")}</tr></table>`;
+  const sig = `<table class="iv-sig"><tr>${[L("رئيس لجنة الجرد", "Committee chair"), L("عضو اللجنة", "Member"), L("عضو اللجنة", "Member"), L("أمين المستودع", "Store keeper")].map(x => `<th>${esc(x)}</th>`).join("")}</tr><tr>${[r.chair, r.m1, r.m2, r.keeper].map(x => `<td><div class="ln"><small>${L("الاسم", "Name")}:</small> <b>${esc(x || "")}</b></div><div class="ln sg"><small>${L("التوقيع", "Signature")}:</small></div></td>`).join("")}</tr></table>`;
   const head = `<thead><tr><th rowspan="2">${L("م", "#")}</th><th rowspan="2">${L("كود الصنف", "Item code")}</th><th rowspan="2" class="nmh">${L("اسم الصنف", "Item name")}</th><th rowspan="2">${L("الوحدة", "Unit")}</th><th rowspan="2" class="bth">${L("رقم الباتش", "Batch")}</th><th rowspan="2" class="bth">${L("الصلاحية", "Expiry")}</th>${us.map(u => `<th class="uc">${esc(u.code)}</th>`).join("")}${result ? `<th rowspan="2">${L("الفعلي", "Counted")}</th><th rowspan="2">${L("الدفتري", "Book")}</th><th rowspan="2">${L("الفرق", "Var.")}</th>` : ""}<th rowspan="2">${L("ملاحظات", "Notes")}</th></tr><tr>${us.map(u => `<th>${esc(L(u.name, u.en || u.name))}</th>`).join("")}</tr></thead>`;
   let n = 0;
   return pages.map((pg, pi) => {
@@ -383,24 +391,121 @@ function invPages(r, result) {
     return withDoc(() => docHtml(result ? L("محضر جرد المخزون الفعلي — النتيجة", "Physical stock count — result") : L("محضر جرد المخزون الفعلي", "Physical stock count minutes"),
       `<div class="iv">${intro}<div class="iv-band"><b>${esc(brT)} • ${L("المستودع", "Store")} (${esc(r.store)}) — ${esc(sn)}</b> <span>${pg ? "" : L("أصناف موجودة فعلياً وغير مدرجة بالكشف", "Items found but not listed")}</span></div>
       <div class="iv-meta">${L("عدد الأصناف", "Items")}: <b>${r.lines.length}</b> | ${L("أمين المستودع", "Keeper")}: ${esc(r.keeper || "........................")}</div>
-      <table class="iv-t">${head}<tbody>${body}</tbody></table>${sig}</div>`, { no: r.no, sub: `${L("تاريخ الجرد", "Date")}: ${dtx} • ${L("صفحة", "Page")} ${pi + 1} ${L("من", "of")} ${N}` }).replace('<div class="doc"', `<div class="doc ivdoc${us.length + (result ? 3 : 0) > 8 ? " wide" : ""}" data-fit="1"`));
+      <table class="iv-t">${head}<tbody>${body}</tbody></table>${sig}</div>`, { no: r.no, sub: `\u2067${L("تاريخ الجرد", "Date")}: ${dtx}\u2069 • \u2067صفحة ${pi + 1} من ${N}\u2069 \u2066Page ${pi + 1} of ${N}\u2069` }).replace('<div class="doc"', `<div class="doc ivdoc${us.length + (result ? 3 : 0) > 8 ? " wide" : ""}" data-fit="1"`));
   });
 }
-async function invPdf(r, result) {
+async function invPdf(r, result) { return invPdfMany([[r, result]], `${result ? "Count_Minutes" : "Count_Sheet"}_${r.no}`); }
+async function invPdfMany(list, fname, quiet) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const pages = invPages(r, result), cfg = invCfg(), land = r.units.length + (result ? 3 : 0) > 8;
-  toast(L(`جارِ تجهيز PDF (${pages.length} صفحة)…`, `Preparing PDF (${pages.length} pages)…`), 8000);
+  const jobs = list.flatMap(([r, res]) => { const land = r.units.length + (res ? 3 : 0) > 8; return invPages(r, res).map(h => [h, land]); });
+  if (!quiet) toast(L(`جارِ تجهيز PDF (${jobs.length} صفحة)…`, `Preparing PDF (${jobs.length} pages)…`), 8000);
   try {
-    const PW = land ? 297 : 210, PH = land ? 210 : 297, M = 8;
     const blank = document.createElement("canvas"); blank.width = 10; blank.height = 10;
-    const pdf = await html2pdf().set({ margin: 0, jsPDF: { unit: "mm", format: "a4", orientation: land ? "landscape" : "portrait", compress: true } }).from(blank, "canvas").toPdf().get("pdf");
+    const pdf = await html2pdf().set({ margin: 0, jsPDF: { unit: "mm", format: "a4", orientation: "portrait", compress: true } }).from(blank, "canvas").toPdf().get("pdf");
     pdf.deletePage(1);
-    for (let i = 0; i < pages.length; i++) {
-      const cv = await docCanvas(pages[i], land);
+    for (const [html, land] of jobs) {
+      const PW = land ? 297 : 210, PH = land ? 210 : 297, M = 8, cv = await docCanvas(html, land);
       const w = PW - 2 * M, h = Math.min(PH - 2 * M, w * cv.height / cv.width), ww = h * cv.width / cv.height;
       pdf.addPage("a4", land ? "landscape" : "portrait");
-      pdf.addImage(cv.toDataURL("image/jpeg", 0.95), "JPEG", M + (w - ww) / 2, M, ww, h);
+      pdf.addImage(cv.toDataURL("image/jpeg", 0.8), "JPEG", M + (w - ww) / 2, M, ww, h);
     }
-    download(pdf.output("blob"), `${result ? "Count_Minutes" : "Count_Sheet"}_${r.no}.pdf`); Store.log("export", "inv", r.no, "PDF");
+    const blob = pdf.output("blob"); download(blob, fname + ".pdf"); Store.log("export", "inv", fname, "PDF"); return blob;
   } catch (e) { console.error(e); toast(L("تعذر إنشاء PDF: ", "PDF failed: ") + e.message, 6000); }
+
+}
+
+
+/* ---------- تصدير كل القوائم دفعة واحدة: ملف لكل فرع باسمه، بترتيب الفروع (الرياض أولاً) ---------- */
+function invLatest() {
+  const cfg = invCfg(), all = invAll(), out = [];
+  cfg.branches.filter(b => !INV_FB || b.code === INV_FB).forEach(b => b.stores.forEach(st => { const r = all.filter(x => (x.branch || invFactoryBr()) === b.code && x.store === st).sort((a, c) => String(c.at || "").localeCompare(String(a.at || "")))[0]; if (r) out.push(r); }));
+  return out;
+}
+const invFileName = (br, kind) => `${kind}_${br}_${invBrName(br)}`.replace(/\s+/g, "_").replace(/[\\/?*:|"<>]/g, "");
+async function invExportAll(kind) {
+  if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
+  const ls = invLatest(); if (!ls.length) return toast(L("لا توجد قوائم جرد للتصدير", "No lists to export"));
+  const by = new Map(); ls.forEach(r => { const b = r.branch || invFactoryBr(); if (!by.has(b)) by.set(b, []); by.get(b).push(r); });
+  const X = kind === "xlsx" ? await xlsxStyled() : null; let i = 0;
+  for (const [br, rs] of by) {
+    i++; toast(L(`جارِ تصدير ${i} من ${by.size}: فرع ${invBrName(br)}…`, `Exporting ${i}/${by.size}: ${invBrName(br)}…`), 6000);
+    if (kind === "xlsx") {
+      const wb = X.utils.book_new(); wb.Workbook = { Views: rs.map(() => ({ RTL: true })) };
+      rs.forEach(r => { const { ws, name } = invSheet(X, r, r.status !== "draft"); X.utils.book_append_sheet(wb, ws, name); });
+      X.writeFile(wb, invFileName(br, "جرد") + ".xlsx");
+    } else await invPdfMany(rs.map(r => [r, r.status !== "draft"]), invFileName(br, "جرد"), true);
+    await new Promise(ok => setTimeout(ok, 700));
+  }
+  Store.log("export", "inv", "all", `${kind} ${by.size} files`);
+  toast(L(`✓ تم تصدير ${by.size} ملف (ملف لكل فرع)`, `✓ Exported ${by.size} files`), 5000);
+}
+
+/* ---------- قائمة انحرافات الجرد (إدخال يدوي): لكل فرع ومخزن المسئول + الانحراف بالزيادة + بالنقص، والصافي يُحسب ----------
+   سجل inv id "var-{السنة}": {fy, date, rows:[{br, st, keeper, exc, sht, note}]}  — الخانة الفارغة = لم يُدخل (وليست صفراً) */
+let INV_VY = null;
+function invVarRec(fy) {
+  const cfg = invCfg(), rec = Store.get("inv", "var-" + fy) || { id: "var-" + fy, fy, rows: [] };
+  const rows = cfg.branches.flatMap(b => b.stores.map(st => { const x = (rec.rows || []).find(y => y.br === b.code && y.st === st) || {}; return { br: b.code, brn: invBrName(b.code), st, keeper: x.keeper ?? invKeeper(cfg, b.code, st), exc: x.exc ?? null, sht: x.sht ?? null, note: x.note || "" }; }));
+  rows.forEach(r => { r.done = r.exc != null || r.sht != null; r.net = r.done ? round(num(r.exc) - num(r.sht), 2) : null; });
+  return { ...rec, rows };
+}
+const invVarTot = rows => { const d = rows.filter(r => r.done), t = k => round(d.reduce((a, r) => a + num(r[k]), 0), 2); return { exc: t("exc"), sht: t("sht"), net: round(t("exc") - t("sht"), 2), n: d.length, all: rows.length }; };
+function invVarView(m) {
+  const fy = INV_VY || String(new Date().getFullYear()), V = invVarRec(fy), T = invVarTot(V.rows), ed = canInv();
+  const cell = (r, i, k) => ed ? `<input class="ltr vin" data-i="${i}" data-k="${k}" inputmode="decimal" value="${r[k] == null ? "" : esc(String(r[k]))}" placeholder="—">` : (r[k] == null ? "—" : fmt(r[k], 2));
+  let last = null;
+  const body = V.rows.map((r, i) => { let h = ""; if (r.br !== last) { h = `<tr class="vbr"><td class="c"><b>${esc(r.br)}</b></td><td colspan="6"><b>${esc(r.brn)}</b></td></tr>`; last = r.br; }
+    return h + `<tr><td></td><td class="c">${esc(r.st)}</td><td>${ed ? `<input class="vin" data-i="${i}" data-k="keeper" value="${esc(r.keeper || "")}">` : esc(r.keeper || "")}</td><td>${cell(r, i, "exc")}</td><td>${cell(r, i, "sht")}</td><td class="n" id="vn${i}">${r.done ? `<b style="color:${r.net < 0 ? "var(--red)" : "inherit"}">${fmt(r.net, 2)}</b>` : `<span class="tag gray">${L("لم يُدخل", "Not entered")}</span>`}</td><td>${ed ? `<input class="vin" data-i="${i}" data-k="note" value="${esc(r.note || "")}">` : esc(r.note || "")}</td></tr>`; }).join("");
+  m.innerHTML = `<div class="card"><h2><button class="btn xs ghost" id="ivBack">→ ${L("القوائم", "Lists")}</button> 📊 ${L("قائمة انحرافات الجرد", "Stock count variance report")}
+    <span class="act"><select id="vY">${[0, 1, 2].map(k => String(new Date().getFullYear() - k)).concat(Store.list("inv").filter(x => String(x.id).startsWith("var-")).map(x => String(x.fy))).filter((v, i, a) => a.indexOf(v) === i).sort().reverse().map(y => `<option ${y === fy ? "selected" : ""}>${y}</option>`).join("")}</select>
+    ${ed ? `<button class="btn sm" id="vS">💾 ${L("حفظ", "Save")}</button>` : ""}${can("x.export") ? `<button class="btn sm ghost" id="vX">📗 Excel</button><button class="btn sm ghost" id="vP">📕 PDF</button>` : ""}</span></h2>
+    <p class="note">${L("أدخل لكل فرع ومخزن المسئول ومبلغ الانحراف بالزيادة وبالنقص، ويُحسب مبلغ الانحراف (الصافي) = الزيادة − النقص. الخانة الفارغة تعني «لم يُدخل» ولا تُحسب صفراً.", "Enter excess and shortage per branch/store; net = excess − shortage. Empty means not entered.")}</p>
+    <div class="kpis" id="vK"></div>
+    <div class="tblw mt"><table class="tbl vtbl"><thead><tr><th>${L("كود الفرع", "Branch code")}</th><th>${L("رقم المخزن", "Store")}</th><th>${L("المسئول", "In charge")}</th><th>${L("إنحراف بالزيادة", "Excess")}</th><th>${L("إنحراف بالنقص", "Shortage")}</th><th>${L("مبلغ الإنحراف", "Variance amount")}</th><th>${L("ملاحظة", "Note")}</th></tr></thead><tbody>${body}</tbody><tfoot><tr id="vF"></tr></tfoot></table></div>
+    ${V.saved_at ? `<div class="sum mt">${L("آخر حفظ", "Last saved")}: ${dt(V.saved_at)} • ${esc(V.saved_by || "")}</div>` : ""}</div>`;
+  const rows = V.rows;
+  const paint = () => { const t = invVarTot(rows);
+    $("vK").innerHTML = `<div class="kpi k1"><div class="l">${L("إنحراف بالزيادة", "Excess")}</div><div class="v">${fmt(t.exc, 2)}</div></div><div class="kpi k5"><div class="l">${L("إنحراف بالنقص", "Shortage")}</div><div class="v">${fmt(t.sht, 2)}</div></div><div class="kpi k4"><div class="l">${L("صافي مبلغ الإنحراف", "Net variance")}</div><div class="v" style="color:${t.net < 0 ? "var(--red)" : "inherit"}">${fmt(t.net, 2)}</div></div><div class="kpi k3"><div class="l">${L("مخازن تم إدخالها", "Stores entered")}</div><div class="v">${t.n} / ${t.all}</div></div>`;
+    $("vF").innerHTML = `<td colspan="3"><b>${L("الإجمالي", "Total")}</b></td><td class="n"><b>${fmt(t.exc, 2)}</b></td><td class="n"><b>${fmt(t.sht, 2)}</b></td><td class="n"><b>${fmt(t.net, 2)}</b></td><td></td>`; };
+  paint();
+  $$(".vin", m).forEach(inp => inp.oninput = () => { const r = rows[+inp.dataset.i], k = inp.dataset.k;
+    if (k === "exc" || k === "sht") { r[k] = inp.value.trim() === "" ? null : num(inp.value); r.done = r.exc != null || r.sht != null; r.net = r.done ? round(num(r.exc) - num(r.sht), 2) : null;
+      $("vn" + inp.dataset.i).innerHTML = r.done ? `<b style="color:${r.net < 0 ? "var(--red)" : "inherit"}">${fmt(r.net, 2)}</b>` : `<span class="tag gray">${L("لم يُدخل", "Not entered")}</span>`; paint(); } else r[k] = inp.value; });
+  $("ivBack").onclick = () => { INV_SEL = null; route(true); };
+  $("vY").onchange = () => { INV_VY = $("vY").value; route(true); };
+  const save = async () => { await Store.put("inv", { id: "var-" + fy, fy, rows: rows.map(r => ({ br: r.br, st: r.st, keeper: r.keeper || "", exc: r.exc, sht: r.sht, note: r.note || "" })), saved_at: nowIso(), saved_by: me.full_name }); Store.log("save", "inv", "var-" + fy, ""); };
+  if ($("vS")) $("vS").onclick = async () => { await save(); toast(L("✓ تم الحفظ", "✓ Saved")); route(true); };
+  if ($("vX")) $("vX").onclick = async () => { if (ed) await save(); invVarXlsx(invVarRec(fy)); };
+  if ($("vP")) $("vP").onclick = async () => { if (ed) await save(); invVarPdf(invVarRec(fy)); };
+}
+async function invVarXlsx(V) {
+  const X = await xlsxStyled(), G = INV_G, F = "Tajawal", bd = (c = G.line) => ({ style: "thin", color: { rgb: c } }), B = { top: bd(), bottom: bd(), left: bd(), right: bd() };
+  const aoa = [[L(S().company, S().company_en)], [`قائمة انحرافات الجرد — السنة المالية ${V.fy} / Stock count variance report ${V.fy}`], [`${L("تاريخ التقرير", "Date")}: ${today()}`], [], ["كود الفرع\nBranch code", "الفرع\nBranch", "رقم المخزن\nStore", "المسئول\nIn charge", "إنحراف بالزيادة\nExcess", "إنحراف بالنقص\nShortage", "مبلغ الإنحراف\nVariance amount", "ملاحظة\nNote"]];
+  const H = aoa.length - 1, brRows = [], stRows = []; let last = null;
+  V.rows.forEach(r => { if (r.br !== last) { brRows.push(aoa.length); aoa.push([r.br, r.brn, "", "", "", "", "", ""]); last = r.br; } stRows.push(aoa.length); aoa.push(["", "", r.st, r.keeper || "", r.exc ?? "", r.sht ?? "", r.done ? r.net : "لم يُدخل", r.note || ""]); });
+  const t = invVarTot(V.rows), tot = aoa.length; aoa.push(["", "الإجمالي / Total", "", "", t.exc, t.sht, t.net, `${t.n} / ${t.all}`]);
+  const ws = X.utils.aoa_to_sheet(aoa), st = (R, C, o) => { const a = X.utils.encode_cell({ r: R, c: C }); ws[a] = ws[a] || { t: "s", v: "" }; ws[a].s = o; };
+  ws["!merges"] = [0, 1, 2].map(R => ({ s: { r: R, c: 0 }, e: { r: R, c: 7 } }));
+  const nf = "#,##0.00;[Red]-#,##0.00";
+  for (let C = 0; C < 8; C++) {
+    st(0, C, { font: { name: F, sz: 12, bold: true, color: { rgb: G.mid } }, alignment: { horizontal: "center" } }); st(1, C, { font: { name: F, sz: 15, bold: true, color: { rgb: G.dark } }, alignment: { horizontal: "center" } }); st(2, C, { font: { name: F, sz: 10 }, alignment: { horizontal: "center" } });
+    st(H, C, { font: { name: F, sz: 10, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: G.mid } }, alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: B });
+    brRows.forEach(R => st(R, C, { font: { name: F, sz: 11, bold: true, color: { rgb: G.dark } }, fill: { fgColor: { rgb: G.light } }, alignment: { horizontal: "center" }, border: B }));
+    stRows.forEach((R, k) => st(R, C, { font: { name: F, sz: 10, bold: C === 6 }, fill: k % 2 ? { fgColor: { rgb: G.faint } } : undefined, alignment: { horizontal: "center" }, numFmt: C >= 4 && C <= 6 ? nf : undefined, border: B }));
+    st(tot, C, { font: { name: F, sz: 11, bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: G.dark } }, alignment: { horizontal: "center" }, numFmt: C >= 4 && C <= 6 ? "#,##0.00;-#,##0.00" : undefined, border: B });
+  }
+  ws["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 10 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 24 }]; ws["!rows"] = []; ws["!rows"][H] = { hpt: 32 };
+  const wb = X.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; X.utils.book_append_sheet(wb, ws, "انحرافات الجرد");
+  X.writeFile(wb, `انحرافات_الجرد_${V.fy}.xlsx`); Store.log("export", "inv", "var-" + V.fy, "xlsx");
+}
+function invVarPdf(V) {
+  let last = null;
+  const body = V.rows.map((r, k) => { let h = ""; if (r.br !== last) { h += `<tr class="brh"><td class="c"><b>${esc(r.br)}</b></td><td colspan="6"><b>${esc(r.brn)}</b></td></tr>`; last = r.br; }
+    return h + `<tr class="${k % 2 ? "alt" : ""}"><td></td><td class="c">${esc(r.st)}</td><td class="c">${esc(r.keeper || "")}</td><td class="q">${r.exc == null ? "—" : fmt(r.exc, 2)}</td><td class="q">${r.sht == null ? "—" : fmt(r.sht, 2)}</td><td class="q ${r.net < 0 ? "neg" : ""}"><b>${r.done ? fmt(r.net, 2) : L("لم يُدخل", "Not entered")}</b></td><td class="nt">${esc(r.note || "")}</td></tr>`; }).join("");
+  const t = invVarTot(V.rows);
+  const html = withDoc(() => docHtml(L("قائمة انحرافات الجرد", "Stock count variance report"), `<div class="iv"><div class="iv-band"><b>${L("انحرافات الجرد لفروع المخصبات — السنة المالية", "Count variances — fertilizer branches — FY")} ${esc(V.fy)}</b></div>
+    <table class="iv-t iv-var mt"><thead><tr><th>${L("كود الفرع", "Branch code")}</th><th>${L("رقم المخزن", "Store")}</th><th>${L("المسئول", "In charge")}</th><th>${L("إنحراف بالزيادة", "Excess")}</th><th>${L("إنحراف بالنقص", "Shortage")}</th><th>${L("مبلغ الإنحراف", "Variance")}</th><th>${L("ملاحظة", "Note")}</th></tr></thead>
+    <tbody>${body}<tr class="tot"><td colspan="3">${L("الإجمالي", "Total")}</td><td class="q">${fmt(t.exc, 2)}</td><td class="q">${fmt(t.sht, 2)}</td><td class="q">${fmt(t.net, 2)}</td><td></td></tr></tbody></table>
+    <table class="iv-sig"><tr>${[L("أمين المستودعات", "Stores keeper"), L("المحاسب", "Accountant"), L("المراجع", "Auditor"), L("المدير العام", "General manager")].map(x => `<th>${esc(x)}</th>`).join("")}</tr><tr>${[1, 2, 3, 4].map(() => `<td><div class="ln"><small>${L("الاسم", "Name")}:</small></div><div class="ln sg"><small>${L("التوقيع", "Signature")}:</small></div></td>`).join("")}</tr></table></div>`, { sub: today() }).replace('<div class="doc"', '<div class="doc ivdoc" data-fit="1"'));
+  savePdf(html, `انحرافات_الجرد_${V.fy}`);
 }

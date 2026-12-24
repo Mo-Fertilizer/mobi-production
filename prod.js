@@ -206,7 +206,7 @@ function drawCalc(p, f, sync) {
   const rawT = lines.filter(l => l.typ === "raw" && l.unit !== "PCS").reduce((a, l) => a + l.req, 0);
   const packT = lines.filter(l => l.unit === "PCS").reduce((a, l) => a + l.req, 0);
   const short = lines.filter(l => l.issue && Store.list("moves").length && (bal.get(l.item)?.bal || 0) < l.req);
-  if ($("nEq")) $("nEq").innerHTML = eqChips(p, NO.mode, NO.val, num(NO.qty));
+  if ($("nEq")) $("nEq").innerHTML = eqChips(p, NO.mode, NO.val, num(NO.qty)) + (f ? `<span class="eqs">|</span><span class="eq run">${L("كود التشغيلة", "Run code")}: <b dir="ltr">${esc(f.run_code || f.cost_code || "")}</b></span>` : "");
   $("nKpis").innerHTML = `<div class="kpis mt">
       ${p.unit === "LITER" ? `<div class="kpi k4"><div class="l">${L("الكمية باللتر", "Quantity (L)")}</div><div class="v">${fmt(NO.mode === "l" ? num(NO.val) : litersOf(p, num(NO.qty)))} <small>${L("لتر", "L")}</small></div></div>
       <div class="kpi k2"><div class="l">${L("تعادل بالكيلو (أساس الفورمة لكل 1000 كجم)", "Equals kg (formula per 1000 kg)")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>` : `<div class="kpi k4"><div class="l">${L("الكمية", "Quantity")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>`}
