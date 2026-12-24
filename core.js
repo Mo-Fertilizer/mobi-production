@@ -63,7 +63,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices", "signatures", "branches", "breq", "comm", "plist"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices", "signatures", "branches", "breq", "comm", "plist", "inv"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -239,6 +239,7 @@ const PERM_TREE = () => [
   [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.plist", L("شاشة قائمة الأسعار", "Price list screen")], ["b.items", L("الاطلاع على الأصناف المتاحة للطلب", "View available items")], ["b.frecv", L("استلام المصنع لطلبات الفروع", "Factory receipt of branch requests")], ["b.sm", L("اعتماد مدير المبيعات لطلبات الفروع", "Sales manager approval")], ["b.ship", L("شحن طلبات الفروع", "Ship branch requests")], ["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
   ...(() => { const br = branchesSorted(); return br.length ? [[L("الفروع المسئول عنها", "Branches in charge"), br.map(b => ["br:" + b.code, `${b.code} • ${b.name}`])]] : []; })(),
   [L("العمولة والمبيعات", "Commission & sales"), [["v.comm", L("شاشة العمولة والمبيعات", "Commission screen")], ["c.edit", L("إعداد العمولة (المحاسب)", "Prepare commission (accountant)")], ["c.review", L("مراجعة العمولة", "Review commission")], ["c.approve", L("اعتماد المدير العام للعمولة", "GM approval of commission")]]],
+  [L("الجرد", "Stock count"), [["i.count", L("إنشاء قوائم الجرد واستيراد النتائج", "Create count lists & import results")], ["i.approve", L("اعتماد محضر الجرد", "Approve count minutes")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
 ];
 const isAdmin = () => me && me.role === "admin";
@@ -389,7 +390,7 @@ const VIEWS = () => [
   { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
   { id: "plist", ic: "💲", t: L("قائمة الأسعار", "Price list"), p: "v.plist", subs: [["list", L("قائمة الأسعار", "Price list")], ["settings", L("⚙️ إعدادات القائمة والتوقيعات", "⚙️ List settings & signatures"), () => isAdmin() || can("s.plist") || can("b.manage")]] },
   { id: "comm", ic: "💰", t: L("العمولة والمبيعات", "Commission & sales"), p: "v.comm", subs: [["calc", L("احتساب العمولة", "Calculate")], ["list", L("سجل العمولات", "Commission records")], ["sales", L("تقرير المبيعات والتحصيلات", "Sales & collections")], ["setup", L("النسب والمستفيدون", "Rates & beneficiaries"), () => can("c.edit")]] },
-  { id: "reports", ic: "📊", t: L("مركز التقارير", "Reports"), p: "v.reports" },
+  { id: "reports", ic: "📊", t: L("مركز التقارير", "Reports"), p: "v.reports", subs: [["center", L("التقارير", "Reports")], ["inv", L("📋 قوائم وإعدادات الجرد", "📋 Stock count lists & settings")]] },
   { id: "branch", ic: "🏬", t: L("طلبات الفروع", "Branch requests"), p: "v.branch", subs: [["list", L("الطلبات", "Requests")], ["new", L("➕ طلب تحويل جديد", "➕ New transfer request"), () => can("b.request") || can("b.manage")], ["items", L("الأصناف المتاحة", "Available items"), () => can("b.items") || can("b.manage")], ["rep", L("التقارير", "Reports")]] },
   { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
   { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
@@ -747,10 +748,14 @@ function entryModes(p) {
   if (p && (p.unit === "LITER" || packLitersOf(p))) m.push(["l", L("باللتر", "By liters"), L("الكمية (لتر)", "Quantity (liters)")]);
   if (p && p.pack_kg) m.push(["packs", `${L("بعدد العبوات", "By packs")} (${p.pack || ""})`, `${L("عدد العبوات", "Packs")} (${p.pack || ""})`]);
   m.push(["t", L("بالطن", "By tonnes"), L("الكمية (طن)", "Quantity (t)")]);
+  if (p && p.unit === "LITER") m.sort((x, y) => (y[0] === "l") - (x[0] === "l")); // السائل: اللتر أولاً
   return m;
 }
-function kgFromEntry(p, mode, v) { v = num(v); if (mode === "l") return kgFromLiters(p, v); if (mode === "packs") return v * (p.pack_kg || 0); if (mode === "t") return v * 1000; return v; }
-function entryFromKg(p, mode, kg) { if (mode === "l") return round(litersOf(p, kg), 2); if (mode === "packs") return round(packsOf(p, kg), 2); if (mode === "t") return round(kg / 1000, 3); return round(kg, 3); }
+// إدخال أمر الإنتاج باللتر: الكيلو = اللتر × الكثافة (مثل قائمة مكونات المتكامل: 8,877 لتر × 1.5 = 13,315.5 كجم ← 666 عبوة)
+const kgOfLEntry = (p, L) => p && num(p.sg) > 0 ? L * num(p.sg) : kgFromLiters(p, L);
+const lOfKgEntry = (p, kg) => p && num(p.sg) > 0 ? kg / num(p.sg) : litersOf(p, kg);
+function kgFromEntry(p, mode, v) { v = num(v); if (mode === "l") return kgOfLEntry(p, v); if (mode === "packs") return v * (p.pack_kg || 0); if (mode === "t") return v * 1000; return v; }
+function entryFromKg(p, mode, kg) { if (mode === "l") return round(lOfKgEntry(p, kg), 2); if (mode === "packs") return round(packsOf(p, kg), 2); if (mode === "t") return round(kg / 1000, 3); return round(kg, 3); }
 // مواد التعبئة بالقطعة: بعدد العبوات الفعلي (مثلاً 306 عبوة) وليس النسبة لكل 1000 (302.94)
 function pcsReq(p, per, qty) {
   const raw = per * qty / 1000;
@@ -764,6 +769,9 @@ function pcsReq(p, per, qty) {
 const roundOn = () => { const v = S().round_qty; return v !== false && v !== "false"; };
 const roundQty = v => roundOn() ? Math.round(num(v)) : round(v, 3);
 const qd = () => roundOn() ? 0 : 3;
+// الفورمة دائماً لكل 1000 كجم؛ السائل يُدخل باللتر افتراضياً ويُحوَّل إلى كجم قبل تطبيق النسب
+const isLiqP = p => !!p && p.unit === "LITER";
+const defEntryMode = p => isLiqP(p) ? "l" : "kg";
 function calcLines(f, qty) {
   const p = Store.get("products", f.product);
   return (f.lines || []).map((l, i) => {

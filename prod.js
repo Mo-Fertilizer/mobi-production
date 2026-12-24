@@ -134,7 +134,7 @@ VIEW_FN["prod/orders"] = (m) => {
 /* ============================ أمر إنتاج جديد ============================ */
 let NO = null;
 function newOrderState(pre) { return { id: null, product: "", fno: 1, qty: 1000, mode: "kg", val: null, date: today(), notes: "", grp: "", ...(pre || {}) }; }
-function startNewOrder(code) { NO = newOrderState({ product: code, fno: (formulasOf(code).find(f => f.is_default) || formulasOf(code)[0] || {}).fno || 1 }); go("prod", "new"); }
+function startNewOrder(code) { const p0 = Store.get("products", code); NO = newOrderState({ product: code, mode: defEntryMode(p0), qty: isLiqP(p0) ? kgOfLEntry(p0, 1000) : 1000, fno: (formulasOf(code).find(f => f.is_default) || formulasOf(code)[0] || {}).fno || 1 }); go("prod", "new"); }
 VIEW_FN["prod/new"] = (m) => {
   VIEW_LIVE = false;
   if (!can("o.new")) { m.innerHTML = `<div class="card empty">${L("لا تملك صلاحية إنشاء أوامر الإنتاج", "No permission to create orders")}</div>`; return; }
@@ -150,7 +150,7 @@ VIEW_FN["prod/new"] = (m) => {
     const q = $("nQ").value.trim();
     const list = productsSorted().filter(p => p.active !== false && (!NO.grp || p.grp === NO.grp) && searchMatch(q, p.code, p.name, p.add_code));
     $("nPList").innerHTML = list.length ? `<table><tbody>${list.map(p => `<tr class="click ${p.code === NO.product ? "h" : ""}" data-c="${esc(p.code)}"><td><code>${esc(p.code)}</code><div style="font-size:.82rem;direction:ltr;text-align:start">${esc(p.name)}</div></td><td><span class="tag ${p.grp}">${esc(p.add_code || "")}</span><br><small class="note">${formulasOf(p.code).length} ${L("فورمة", "F")}</small></td></tr>`).join("")}</tbody></table>` : `<div class="empty">${L("لا توجد نتائج", "No results")}</div>`;
-    $$("#nPList tr[data-c]").forEach(tr => tr.onclick = () => { NO.product = tr.dataset.c; NO.val = null; const fs = formulasOf(NO.product); NO.fno = (fs.find(f => f.is_default) || fs[0] || {}).fno || 1; drawList(); drawRight(); });
+    $$("#nPList tr[data-c]").forEach(tr => tr.onclick = () => { NO.product = tr.dataset.c; NO.val = null; NO.mode = defEntryMode(Store.get("products", NO.product)); if (isLiqP(Store.get("products", NO.product))) NO.qty = kgOfLEntry(Store.get("products", NO.product), 1000); const fs = formulasOf(NO.product); NO.fno = (fs.find(f => f.is_default) || fs[0] || {}).fno || 1; drawList(); drawRight(); });
   };
   $$("#nGrp .chip").forEach(c => c.onclick = () => { NO.grp = c.dataset.g; $$("#nGrp .chip").forEach(x => x.classList.toggle("on", x === c)); drawList(); });
   $("nQ").oninput = debounce(drawList, 150);
@@ -193,15 +193,15 @@ function drawCalc(p, f, sync) {
   const packT = lines.filter(l => l.unit === "PCS").reduce((a, l) => a + l.req, 0);
   const short = lines.filter(l => l.issue && Store.list("moves").length && (bal.get(l.item)?.bal || 0) < l.req);
   $("nKpis").innerHTML = `<div class="kpis mt">
-      <div class="kpi k4"><div class="l">${L("الكمية", "Quantity")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>
-      ${p.unit === "LITER" ? `<div class="kpi k2"><div class="l">${L("باللتر", "Liters")}</div><div class="v">${fmt(litersOf(p, num(NO.qty)))}</div></div>` : ""}
+      ${p.unit === "LITER" ? `<div class="kpi k4"><div class="l">${L("الكمية باللتر", "Quantity (L)")}</div><div class="v">${fmt(NO.mode === "l" ? num(NO.val) : litersOf(p, num(NO.qty)))} <small>${L("لتر", "L")}</small></div></div>
+      <div class="kpi k2"><div class="l">${L("تعادل بالكيلو (أساس الفورمة لكل 1000 كجم)", "Equals kg (formula per 1000 kg)")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>` : `<div class="kpi k4"><div class="l">${L("الكمية", "Quantity")}</div><div class="v">${fmt(NO.qty)} <small>${L("كجم", "kg")}</small></div></div>`}
       ${p.pack_kg ? `<div class="kpi k1"><div class="l">${L("عدد العبوات", "Packs")} (${esc(p.pack)})</div><div class="v">${fmt(packsOf(p, num(NO.qty)), roundOn() ? 0 : 1)}</div></div>` : ""}
       <div class="kpi k5"><div class="l">${L("إجمالي الخامات (كجم)", "Raw total (kg)")}</div><div class="v">${fmt(rawT, roundOn() ? 0 : 1)}</div></div>
       <div class="kpi k3"><div class="l">${L("مواد التعبئة (قطعة)", "Packing (pcs)")}</div><div class="v">${fmt(packT, 0)}</div></div>
     </div>`;
   $("nCalc").innerHTML = f ? `<div class="card"><h2>3️⃣ ${L("الخامات المطلوب صرفها من مخزن", "Materials to issue from store")} ${esc(S().store_raw)} <span class="tag teal">${L("كود التشغيلة", "Run code")}: ${esc(f.run_code || f.cost_code || "")}</span></h2>
       ${short.length ? `<div class="sum warn">⚠ ${L("رصيد غير كافٍ لـ", "Insufficient stock for")} ${short.length} ${L("صنف (يمكن المتابعة)", "items (you can continue)")}</div>` : ""}
-      ${tableHtml([{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => `<span class="tag ${r.typ === "raw" ? "green" : r.typ === "pack" ? "blue" : "gray"}">${esc(typName(r.typ))}</span>` }, { k: "per", t: L("لكل 1000", "Per 1000"), n: 1, d: 3 }, { k: "req", t: L("الكمية المطلوبة", "Required"), n: 1, d: qd() }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "bal", t: L("الرصيد الحالي", "On hand"), n: 1, d: 2, f: r => r.issue ? fmt(bal.get(r.item)?.bal || 0, 2) : "—" }], lines, { rowCls: r => (short.includes(r) ? "warn" : r.issue ? "" : "off") })}
+      ${tableHtml([{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => `<span class="tag ${r.typ === "raw" ? "green" : r.typ === "pack" ? "blue" : "gray"}">${esc(typName(r.typ))}</span>` }, { k: "req", t: L("الكمية المطلوبة", "Required"), n: 1, d: qd() }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "bal", t: L("الرصيد الحالي", "On hand"), n: 1, d: 2, f: r => r.issue ? fmt(bal.get(r.item)?.bal || 0, 2) : "—" }, { k: "per", t: L("لكل 1000 كجم", "Per 1000 kg"), n: 1, d: 3 }], lines, { rowCls: r => (short.includes(r) ? "warn" : r.issue ? "" : "off") })}
       <div class="row mt"><span class="sp"></span>
         <button class="btn ghost" onclick="NO=null;go('prod','orders')">${L("إلغاء", "Cancel")}</button>
         ${can("x.export") ? `<button class="btn ghost" id="nPrint">🖨️ ${L("طباعة قبل الحفظ", "Print before saving")}</button><button class="btn ghost" id="nPdf">📕 PDF</button>` : ""}
@@ -216,7 +216,7 @@ function drawCalc(p, f, sync) {
 // نسخة للطباعة قبل الحفظ (بدون رقم أمر؛ تظهر «غير محفوظ — مسودة للمراجعة»)
 function previewOrder(p, f) {
   const s = S(), yr = (NO.date || today()).slice(0, 4), run = f.run_code || f.cost_code || p.code, old = NO.id ? Store.get("orders", NO.id) : null;
-  return { ...(old || {}), id: old ? old.id : "", no: old ? old.no : L("غير محفوظ — مسودة للمراجعة", "Not saved — draft for review"), status: "draft", appr: [], date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, batch: NO.batch || (old ? old.batch : s.batch_pattern.replace("{RUN}", run).replace("{YY}", yr.slice(2)).replace("{YYYY}", yr).replace("{MM}", (NO.date || today()).slice(5, 7)).replace("{SEQ}", "___").replace("{CODE}", p.code)), notes: NO.notes || "", lines: calcLines(f, num(NO.qty)), created_by: me.email, created_by_name: me.full_name, history: [] };
+  return { ...(old || {}), id: old ? old.id : "", no: old ? old.no : L("غير محفوظ — مسودة للمراجعة", "Not saved — draft for review"), status: "draft", appr: [], date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(NO.mode === "l" ? num(NO.val) : litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, batch: NO.batch || (old ? old.batch : s.batch_pattern.replace("{RUN}", run).replace("{YY}", yr.slice(2)).replace("{YYYY}", yr).replace("{MM}", (NO.date || today()).slice(5, 7)).replace("{SEQ}", "___").replace("{CODE}", p.code)), notes: NO.notes || "", lines: calcLines(f, num(NO.qty)), created_by: me.email, created_by_name: me.full_name, history: [] };
 }
 async function saveOrder(p, f, lines, approve) {
   if (!(num(NO.qty) > 0)) return toast(L("أدخل كمية صحيحة", "Enter a valid quantity"));
@@ -229,7 +229,7 @@ async function saveOrder(p, f, lines, approve) {
   }
   const run = f.run_code || f.cost_code || p.code;
   const batch = NO.batch || s.batch_pattern.replace("{RUN}", run).replace("{YY}", yr.slice(2)).replace("{YYYY}", yr).replace("{MM}", (NO.date || today()).slice(5, 7)).replace("{SEQ}", pad(o.seq || 1, 3)).replace("{CODE}", p.code);
-  Object.assign(o, { date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, entry_mode: NO.mode, entry_val: num(NO.val), batch, notes: NO.notes || "", lines });
+  Object.assign(o, { date: NO.date || today(), product: p.code, pname: p.name, grp: p.grp, fno: f.fno, formula_id: f.id, formula_name: f.name, run_code: run, list_no: f.list_no || "", qty: round(NO.qty, 3), liters: round(NO.mode === "l" ? num(NO.val) : litersOf(p, num(NO.qty)), 1), packs: round(packsOf(p, num(NO.qty)), 2), pack: p.pack, unit: p.unit, entry_mode: NO.mode, entry_val: num(NO.val), batch, notes: NO.notes || "", lines });
   if (!o.history.length) o.history.push({ st: "draft", at: nowIso(), by: me.full_name });
   else if (NO.id) { if ((o.appr || []).length) o.history.push({ st: "draft", at: nowIso(), by: me.full_name, note: L("تعديل الأمر — إعادة الاعتمادات من البداية", "Edited — approvals restarted") }); o.appr = []; delete o.returned; }
   if (approve && o.status === "draft" && canApprove(o)) { if (applyApproval(o, "")) autoComplete(o); }
@@ -246,7 +246,7 @@ async function saveOrder(p, f, lines, approve) {
 function orderDocHtml(o) {
   const p = Store.get("products", o.product) || {}, f = Store.get("formulas", o.formula_id) || {}, s = S();
   const showAct = stageIdx(o.status) >= 2 && o.status !== "cancelled";
-  const rows = o.lines.map(l => `<tr><td>${l.n}</td><td style="direction:ltr">${esc(l.item)}</td><td style="direction:ltr;text-align:start">${esc(l.desc)}</td><td>${esc(typName(l.typ))}</td><td style="direction:ltr;text-align:end">${fmt(l.per, 3)}</td><td style="direction:ltr;text-align:end">${fmt(l.req, qd())}</td>${showAct ? `<td style="direction:ltr;text-align:end">${l.issue ? fmt(l.actual, qd()) : "—"}</td>` : ""}<td>${esc(l.unit)}</td><td>${l.issue ? esc(l.store) : "—"}</td></tr>`).join("");
+  const rows = o.lines.map(l => `<tr><td>${l.n}</td><td style="direction:ltr">${esc(l.item)}</td><td style="direction:ltr;text-align:start">${esc(l.desc)}</td><td>${esc(typName(l.typ))}</td><td style="direction:ltr;text-align:end">${fmt(l.req, qd())}</td>${showAct ? `<td style="direction:ltr;text-align:end">${l.issue ? fmt(l.actual, qd()) : "—"}</td>` : ""}<td>${esc(l.unit)}</td><td>${l.issue ? esc(l.store) : "—"}</td><td style="direction:ltr;text-align:end;color:#56707f">${fmt(l.per, 3)}</td></tr>`).join("");
   return docHtml(L("أمر إنتاج — صرف خامات حسب الفورمة المعتمدة", "Production order — material issue per approved formula"), `
     <div class="kv">
       <div><b>${L("الكود الإضافي", "Extra code")}</b><b style="font-size:15px;color:#1a6f95">${esc(p.add_code || "—")}</b></div><div><b>${L("المنتج", "Product")}</b><span dir="ltr">${esc(o.product)}</span></div><div><b>${L("الاسم", "Name")}</b><span dir="ltr">${esc(p.name || o.pname)}</span></div>
@@ -257,7 +257,7 @@ function orderDocHtml(o) {
       <div><b>${L("المرحلة", "Stage")}</b>${esc(stageName(o.status))}</div>${o.produced != null ? `<div><b>${L("المنتج الفعلي", "Produced")}</b>${fmt(o.produced)} ${L("كجم", "kg")}</div>` : ""}${o.erp_no ? `<div><b>${L("رقم مستند المتكامل", "ERP doc")}</b>${esc(o.erp_no)}</div>` : ""}
     </div>
     <h3>${L("الخامات ومواد التعبئة", "Materials & packing")}</h3>
-    <table><thead><tr><th>#</th><th>${L("كود الصنف", "Item")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("النوع", "Type")}</th><th>${L("لكل 1000", "Per 1000")}</th><th>${L("المطلوب", "Required")}</th>${showAct ? `<th>${L("المنصرف فعلياً", "Issued")}</th>` : ""}<th>${L("الوحدة", "Unit")}</th><th>${L("المخزن", "Store")}</th></tr></thead><tbody>${rows}</tbody></table>
+    <table><thead><tr><th>#</th><th>${L("كود الصنف", "Item")}</th><th>${L("اسم الصنف", "Description")}</th><th>${L("النوع", "Type")}</th><th>${L("المطلوب", "Required")}</th>${showAct ? `<th>${L("المنصرف فعلياً", "Issued")}</th>` : ""}<th>${L("الوحدة", "Unit")}</th><th>${L("المخزن", "Store")}</th><th>${L("لكل 1000 كجم", "Per 1000 kg")}</th></tr></thead><tbody>${rows}</tbody></table>
     ${o.notes ? `<h3>${L("ملاحظات", "Notes")}</h3><div style="font-size:12px">${esc(o.notes)}</div>` : ""}
     ${(() => { const got = o.appr || [], steps = apprSteps(); const ap = (got.length ? got.map(g => [L(g.name, g.name_en || g.name), g.by, g.email]) : steps.length ? steps.map(st => [stepName(st), "", ""]) : [[L("الاعتماد", "Approved by"), o.approved_by || "", o.status !== "draft" ? emailByName(o.approved_by) : ""]]);
       const cells = [[L("مسئول الإنتاج", "Production manager"), o.created_by_name || "", o.created_by], ...ap, [L("أمين مخزن الخامات", "Raw store keeper"), "", ""], [L("أمين مخزن المنتج التام", "FG store keeper"), "", ""]];
@@ -294,17 +294,17 @@ function showOrder(id) {
     <details class="mt"><summary style="cursor:pointer;font-weight:800;color:var(--navy)">🕓 ${L("سجل المراحل", "Stage history")}</summary>
       <div class="mt">${(o.history || []).map(h => `<div class="sum">${stageTag(h.st)} ${esc(h.by || "")} • ${dt(h.at)} ${h.note ? "— " + esc(h.note) : ""}</div>`).join("")}</div></details>`, "wide");
   const showAct = stageIdx(st) >= 2 && st !== "cancelled";
-  const cols = [{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => esc(typName(r.typ)), x: r => typName(r.typ) }, { k: "per", t: L("لكل 1000", "Per 1000"), n: 1, d: 3 }, { k: "req", t: L("المطلوب", "Required"), n: 1, d: qd(), sum: 1 }];
+  const cols = [{ k: "n", t: "#", c: 1 }, { k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description"), f: r => `<span dir="ltr">${esc(r.desc)}</span>` }, { k: "typ", t: L("النوع", "Type"), f: r => esc(typName(r.typ)), x: r => typName(r.typ) }, { k: "req", t: L("المطلوب", "Required"), n: 1, d: qd(), sum: 1 }];
   if (showAct) cols.push({ k: "actual", t: L("المنصرف فعلياً", "Issued"), n: 1, d: 3, sum: 1 }, { k: "diff", t: L("الفرق", "Diff"), n: 1, d: 3, f: r => { const d = round(r.actual - r.req); return d ? `<b style="color:${d > 0 ? "var(--red)" : "var(--green)"}">${fmt(d, 3)}</b>` : "0"; }, x: r => round(r.actual - r.req) });
-  cols.push({ k: "unit", t: L("الوحدة", "Unit") }, { k: "store", t: L("المخزن", "Store"), c: 1, f: r => r.issue ? esc(r.store) : "—" });
+  cols.push({ k: "unit", t: L("الوحدة", "Unit") }, { k: "store", t: L("المخزن", "Store"), c: 1, f: r => r.issue ? esc(r.store) : "—" }, { k: "per", t: L("لكل 1000 كجم", "Per 1000 kg"), n: 1, d: 3 });
   mountTable($("odLines"), cols, o.lines, { rowCls: r => r.issue ? "" : "off" });
   const file = `${o.no}_${o.product}`;
   const waTextOf = () => `${L("أمر إنتاج", "Production order")} ${o.no}\n${o.product} — ${prodName(o.product)}\n${L("فورمة", "Formula")} ${o.fno} • ${L("كود التشغيلة", "Run code")} ${o.run_code}\n${L("الكمية", "Qty")}: ${fmt(o.qty)} ${L("كجم", "kg")}\n${L("المرحلة", "Stage")}: ${stageName(o.status)}`;
   $$("[data-a]", b).forEach(btn => btn.onclick = async () => {
     const a = btn.dataset.a;
     try {
-      if (a === "edit") { NO = newOrderState({ id: o.id, product: o.product, fno: o.fno, qty: o.qty, mode: o.entry_mode || "kg", val: o.entry_mode ? String(o.entry_val) : null, date: o.date, batch: o.batch, notes: o.notes }); closeDlg(); go("prod", "new"); }
-      else if (a === "copy") { NO = newOrderState({ product: o.product, fno: o.fno, qty: o.qty, mode: o.entry_mode || "kg", val: o.entry_mode ? String(o.entry_val) : null, notes: o.notes }); closeDlg(); go("prod", "new"); }
+      if (a === "edit") { NO = newOrderState({ id: o.id, product: o.product, fno: o.fno, qty: o.qty, mode: o.entry_mode || defEntryMode(Store.get("products", o.product)), val: o.entry_mode ? String(o.entry_val) : null, date: o.date, batch: o.batch, notes: o.notes }); closeDlg(); go("prod", "new"); }
+      else if (a === "copy") { NO = newOrderState({ product: o.product, fno: o.fno, qty: o.qty, mode: o.entry_mode || defEntryMode(Store.get("products", o.product)), val: o.entry_mode ? String(o.entry_val) : null, notes: o.notes }); closeDlg(); go("prod", "new"); }
       else if (a === "approve") await approveOrder(o);
       else if (a === "return") await returnOrder(o);
       else if (a === "issue") issueDlg(o);
@@ -423,18 +423,18 @@ VIEW_FN["prod/plan"] = (m) => {
     <div id="plItems"></div></div><div class="card"><h2>${L("إجمالي الاحتياج", "Total requirement")} ${exportBar("plan")}</h2><div id="plRes"></div></div>`;
   $("plP").setAttribute("list", "plPL");
   const fillF = () => { const fs = formulasOf($("plP").value.trim()); $("plF").innerHTML = fs.map(f => `<option value="${f.fno}">${L("فورمة", "Formula")} ${f.fno}</option>`).join(""); };
-  $("plP").oninput = fillF;
+  $("plP").oninput = () => { fillF(); const pp = Store.get("products", $("plP").value.trim()); $("plQ").placeholder = isLiqP(pp) ? L("الكمية لتر", "Qty L") : L("الكمية كجم", "Qty kg"); };
   let rows = [];
   const cols = [{ k: "item", t: L("كود الصنف", "Item"), f: r => `<code>${esc(r.item)}</code>` }, { k: "desc", t: L("اسم الصنف", "Description") }, { k: "unit", t: L("الوحدة", "Unit") }, { k: "req", t: L("المطلوب", "Required"), n: 1, d: 2 }, { k: "bal", t: L("الرصيد", "On hand"), n: 1, d: 2 }, { k: "short", t: L("العجز", "Shortage"), n: 1, d: 2, f: r => r.short > 0 ? `<b style="color:var(--red)">${fmt(r.short, 2)}</b>` : "✓" }];
   const draw = () => {
-    $("plItems").innerHTML = PLAN.length ? tableHtml([{ k: "code", t: L("المنتج", "Product"), f: r => `<code>${esc(r.code)}</code> ${esc(prodName(r.code))}` }, { k: "fno", t: L("الفورمة", "Formula"), c: 1 }, { k: "qty", t: L("الكمية كجم", "Qty kg"), n: 1, d: 0 }, { k: "x", t: "", f: (r) => `<button class="btn xs red" data-rm="${PLAN.indexOf(r)}">✕</button>` }], PLAN) : `<div class="empty">${L("لم تتم إضافة منتجات بعد", "No items yet")}</div>`;
+    $("plItems").innerHTML = PLAN.length ? tableHtml([{ k: "code", t: L("المنتج", "Product"), f: r => `<code>${esc(r.code)}</code> ${esc(prodName(r.code))}` }, { k: "fno", t: L("الفورمة", "Formula"), c: 1 }, { k: "qty", t: L("الكمية", "Quantity"), f: r => r.l != null ? `${fmt(r.l, 0)} ${L("لتر", "L")} <small class="muted">(${fmt(r.qty, 0)} ${L("كجم", "kg")})</small>` : `${fmt(r.qty, 0)} ${L("كجم", "kg")}` }, { k: "x", t: "", f: (r) => `<button class="btn xs red" data-rm="${PLAN.indexOf(r)}">✕</button>` }], PLAN) : `<div class="empty">${L("لم تتم إضافة منتجات بعد", "No items yet")}</div>`;
     $$("[data-rm]", m).forEach(b => b.onclick = () => { PLAN.splice(+b.dataset.rm, 1); draw(); });
     const tot = new Map(), bal = balances(S().store_raw);
     PLAN.forEach(pl => { const f = formulasOf(pl.code).find(x => x.fno === pl.fno); if (!f) return; calcLines(f, pl.qty).filter(l => l.issue).forEach(l => { const r = tot.get(l.item) || { item: l.item, desc: l.desc, unit: l.unit, req: 0 }; r.req += l.req; tot.set(l.item, r); }); });
     rows = [...tot.values()].map(r => ({ ...r, bal: bal.get(r.item)?.bal || 0 })).map(r => ({ ...r, short: Math.max(0, r.req - r.bal) })).sort((a, b) => b.short - a.short || a.item.localeCompare(b.item));
     mountTable($("plRes"), cols, rows, { rowCls: r => r.short > 0 ? "bad" : "" });
   };
-  $("plAdd").onclick = () => { const c = $("plP").value.trim(); if (!Store.get("products", c)) return toast(L("اختر منتجاً صحيحاً", "Pick a valid product")); const q = num($("plQ").value); if (!(q > 0)) return toast(L("أدخل الكمية", "Enter qty")); PLAN.push({ code: c, fno: +$("plF").value || 1, qty: q }); $("plP").value = ""; $("plQ").value = ""; draw(); };
+  $("plAdd").onclick = () => { const c = $("plP").value.trim(); if (!Store.get("products", c)) return toast(L("اختر منتجاً صحيحاً", "Pick a valid product")); const q = num($("plQ").value); if (!(q > 0)) return toast(L("أدخل الكمية", "Enter qty")); const pp = Store.get("products", c); PLAN.push(isLiqP(pp) ? { code: c, fno: +$("plF").value || 1, qty: round(kgOfLEntry(pp, q), 3), l: q } : { code: c, fno: +$("plF").value || 1, qty: q }); $("plP").value = ""; $("plQ").value = ""; draw(); };
   $("plClr").onclick = () => { PLAN = []; draw(); };
   draw();
   wireExport(m, "plan", () => ({ title: L("احتياج الخامات لخطة الإنتاج", "Plan material requirement"), sub: PLAN.map(p => `${p.code}×${fmt(p.qty)}`).join(" • "), file: "Requirement", cols: cols.map(c => ({ ...c, f: null })), rows }));

@@ -489,3 +489,24 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .card.br-act { padding: 10px 14px; } .card.br-act .sum { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
 @media print { * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } .doc { font-size: 105%; } }
+
+/* ---------- محاضر الجرد (التحديث 18) ---------- */
+.doc.ivdoc .iv-intro { font-size: 10.5px; line-height: 1.7; border: 1.5px solid #1F3A5F; border-radius: 6px; padding: 6px 10px; margin-bottom: 6px; }
+.doc.ivdoc .iv-info { margin-bottom: 6px; font-size: 10.5px; }
+.doc.ivdoc .iv-info th { background: #e8eef6; color: #1F3A5F; border: 1px solid #b8c4d0; padding: 3px 6px; white-space: nowrap; }
+.doc.ivdoc .iv-info td { border: 1px solid #b8c4d0; padding: 3px 6px; font-weight: 700; }
+.doc.ivdoc .iv-steps { font-size: 9.5px; line-height: 1.55; margin: 0 0 8px; padding-inline-start: 18px; border: 1px solid #cfd8e2; border-radius: 6px; padding-block: 4px; }
+.doc.ivdoc .iv-band { background: #1F3A5F; color: #fff; font-weight: 800; font-size: 15px; border-radius: 6px; padding: 7px 12px; display: flex; justify-content: space-between; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc.ivdoc .iv-band span { font-size: 12px; color: #ffd27a; }
+.doc.ivdoc .iv-meta { font-size: 11px; margin: 5px 2px 6px; }
+.doc.ivdoc .iv-t { font-size: 10px; border: 1px solid #8796a8; }
+.doc.ivdoc .iv-t th { background: #e3eaf3; color: #1F3A5F; border: 1px solid #8796a8; padding: 3px 3px; text-align: center; font-weight: 800; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc.ivdoc .iv-t th.uc { font-size: 9px; color: #56707f; font-weight: 400; padding: 1px; }
+.doc.ivdoc .iv-t td { border-inline: 1px solid #8796a8; border-bottom: 1px dotted #b8c4d0; padding: 0 3px; height: 19px; }
+.doc.ivdoc .iv-t tr.end td, .doc.ivdoc .iv-t td[rowspan] { border-bottom: 1.4px solid #1F3A5F; }
+.doc.ivdoc .iv-t td.c { text-align: center; } .doc.ivdoc .iv-t td.cd { direction: ltr; text-align: center; font-family: Consolas, monospace; font-size: 9.5px; }
+.doc.ivdoc .iv-t td.nm { direction: ltr; text-align: left; font-size: 9.5px; } .doc.ivdoc .iv-t td.q { text-align: center; direction: ltr; background: #fffdf2; }
+.doc.ivdoc .iv-t td.neg { color: #c0392b; font-weight: 800; } .doc.ivdoc .iv-t td.pos { color: #1a7f4b; font-weight: 800; } .doc.ivdoc .iv-t td.nt { min-width: 70px; }
+.doc.ivdoc .iv-sig { margin-top: 12px; font-size: 11px; }
+.doc.ivdoc .iv-sig th { background: #e8eef6; border: 1px solid #8796a8; padding: 4px; text-align: center; color: #1F3A5F; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.doc.ivdoc .iv-sig td { border: 1px solid #8796a8; height: 46px; text-align: center; vertical-align: bottom; } .doc.ivdoc .iv-sig td div { font-weight: 700; } .doc.ivdoc .iv-sig td small { color: #8796a8; }

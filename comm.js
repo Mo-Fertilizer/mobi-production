@@ -248,19 +248,19 @@ function commDocHtml(C) {
 /* ---------- قيد الصرف (Excel): مدين لكل مستفيد ودائن البنك ---------- */
 function commJournal(C) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const desc = `${C.title || "عمولة الأسمدة"} عن شهر ${monthLabel(C.month)} / Fertilizer commission ${C.month}`;
-  const P = commPayees(C).filter(p => p.paid > 0);
-  const aoa = [[desc], [], ["م\n#", "كود الحساب\nAccount code", "اسم الحساب\nAccount name", "الفرع\nBranch", "مدين\nDebit", "دائن\nCredit", "البيان\nDescription"]];
-  P.forEach((p, i) => aoa.push([i + 1, p.acct, p.name, p.branch, r2(p.paid), "", desc]));
-  aoa.push([P.length + 1, C.bank_acct || "", C.bank_name || L("البنك", "Bank"), "", "", r2(P.reduce((a, p) => a + p.paid, 0)), desc]);
-  aoa.push([], ["", "", "الإجمالي / Total", "", r2(P.reduce((a, p) => a + p.paid, 0)), r2(P.reduce((a, p) => a + p.paid, 0))]);
-  const held = commPayees(C).filter(p => p.held && p.amt > 0);
-  if (held.length) { aoa.push([], ["محجوز (لا يصرف) / Held (not paid)"]); held.forEach(p => aoa.push(["", p.acct, p.name, p.branch, "", "", `${r2(p.amt)} — مديونية / Debt ${fmtM(p.debt, 2)}`])); }
-  const miss = P.filter(p => !p.acct).map(p => p.name);
-  const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 5 }, { wch: 16 }, { wch: 26 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 36 }];
-  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "قيد الصرف Entry");
+  // نفس تنسيق قيود الاستيراد في المتكامل: الحساب | مدين | دائن | البيان — سطر مدين للمستفيد يقابله سطر دائن للبنك
+  const P = commPayees(C).filter(p => p.paid > 0), bank = String(C.bank_acct || "");
+  const desc = p => `${C.title || "عمولة الأسمدة"} عن شهر ${monthLabel(C.month)} - ${p.branch === L("كل الفروع", "All branches") ? "عمولة على إجمالي الفروع" : "فرع " + p.branch} - ${p.name}`;
+  const aoa = [["الحساب Account code", "مدين Debit", "دائن Credit", "البيان Description"]];
+  P.forEach(p => { const v = r2(p.paid), d = desc(p); aoa.push([String(p.acct || ""), v, 0, d], [bank, 0, v, d]); });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  for (let r = 1; r < aoa.length; r++) { const a = XLSX.utils.encode_cell({ r, c: 0 }); ws[a] = { t: "s", v: String(aoa[r][0]) }; [1, 2].forEach(c => { const k = XLSX.utils.encode_cell({ r, c }); if (ws[k]) ws[k].z = "0.00"; }); }
+  ws["!cols"] = [{ wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 70 }];
+  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
   XLSX.writeFile(wb, `Commission_Entry_${C.month}.xlsx`); Store.log("export", "comm", C.month, "journal");
-  if (miss.length) toast(L("⚠ بدون رقم حساب: ", "⚠ Missing account no: ") + miss.join("، "), 6000);
+  const miss = P.filter(p => !p.acct).map(p => p.name), held = commPayees(C).filter(p => p.held && p.amt > 0);
+  if (miss.length || !bank) toast(L("⚠ بدون رقم حساب: ", "⚠ Missing account no: ") + [...miss, ...(bank ? [] : [L("البنك", "Bank")])].join("، "), 6000);
+  else if (held.length) toast(L(`✓ تم التصدير — ${held.length} مستفيد محجوز غير مدرج في القيد`, `✓ Exported — ${held.length} held not included`), 5000);
 }
 
 /* ---------- ملف إدخال البيانات: نفس شكل «التقرير الشهري لمندوبين الفروع» الذي يرسله محاسب الفرع ----------
