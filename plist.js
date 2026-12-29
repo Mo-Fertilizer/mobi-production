@@ -152,7 +152,7 @@ function plTemplate(Lx) {
   const aoa = [["أسعار المركبات في / Price list as of", Lx.date], [], PL_H, ...(Lx.items || []).map(it => [it.grp, it.name, it.code, it.pack, num(it.whole), num(it.retail), (PL_UNITS().find(u => u[0] === it.unit) || [, it.unit])[1], num(it.per_unit) || 1, (it.prods || []).join("، ")]), [], ["ملاحظات القائمة: / Notes:"], ...(Lx.notes || PL_NOTES).map(n => [n, PL_NOTES.indexOf(n) >= 0 ? PL_NOTES_EN[PL_NOTES.indexOf(n)] : ""])];
   const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 20 }, { wch: 44 }, { wch: 16 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 32 }];
   const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "قائمة الأسعار Price list");
-  XLSX.writeFile(wb, `Price_List_Update_${today()}.xlsx`); Store.log("export", "plist", Lx.id || "", "template");
+  XLSX.writeFile(wb, `Price_List_Update_${today()}.xlsx`, { bookSST: true }); Store.log("export", "plist", Lx.id || "", "template");
   toast(L("✓ عدّل الأسعار في الملف ثم استورده — ستُفتح كمسودة للمراجعة قبل النشر", "✓ Edit prices then import"), 5000);
 }
 async function plImport(file) {
@@ -208,8 +208,8 @@ function plDocHtml(Lx) {
     <div class="pl-bot">
       <div class="pl-notes"><div class="pl-nh">${T("ملاحظات", "Notes")}</div><ol>${notes.map(t => `<li>${en && noteEn(t) ? esc(noteEn(t)) : esc(t)}${both && noteEn(t) ? `<small class="pl-en">${esc(noteEn(t))}</small>` : ""}</li>`).join("")}</ol></div>
       <div class="pl-stbox"><div class="pl-nh">${T("الختم", "Stamp")}</div><div class="pl-box">${P.show_stamp && P.stamp ? `<img class="pl-stamp2" src="${P.stamp}" alt="">` : ""}</div></div>
-      <div class="pl-ceo"><div class="pl-nh">${en ? "CEO approval" : `اعتماد ${esc(P.ceo_title || "الرئيس التنفيذي")}`}${both ? `<small class="pl-en">CEO approval</small>` : ""}</div>${ceo ? `<div class="pl-cn">${esc(ceo)}</div>` : ""}<div class="pl-box">${P.show_sig && (P.ceo_sig || sigOf(emailByName(ceo))) ? `<img class="pl-sig" src="${P.ceo_sig || sigOf(emailByName(ceo))}" alt="">` : ""}</div></div>
     </div>
+    ${apvBoxes("plist", { acct: { name: Lx.published_by } })}
     ${Lx.published_by && P.show_pub ? `<div class="pl-pub">${en ? "Prepared & published by" : both ? "أُعدت ونُشرت بواسطة / Prepared & published by" : "أُعدت ونُشرت بواسطة"}: <b>${esc(Lx.published_by)}</b>${Lx.published_at ? " • " + esc(dt(Lx.published_at)) : ""}</div>` : ""}`, { no: dateS, sub: Lx.status === "published" ? L("منشورة للفروع", "Published") : L("مسودة", "Draft") });
   return html.replace('<div class="doc"', '<div class="doc pl1" data-fit="1"');
 }
@@ -259,25 +259,22 @@ VIEW_FN["plist/settings"] = (m) => {
     m.innerHTML = `<div class="card"><h2>⚙️ ${L("إعدادات قائمة الأسعار", "Price list settings")} <span class="act">${cur ? `<button class="btn sm ghost" id="psEd">✏️ ${L("تعديل القائمة الحالية", "Edit current list")}</button><button class="btn sm ghost" id="psPv">👁️ ${L("معاينة PDF", "Preview PDF")}</button>` : ""}<button class="btn sm green" id="psSv">💾 ${L("حفظ", "Save")}</button></span></h2>
       <div class="form f3">
         <div><label>${L("عنوان القائمة الافتراضي", "Default title")}</label><input id="psT" value="${esc(c.title || "")}"></div>
-        <div><label>${L("صفة المعتمد", "Approver title")}</label><input id="psCT" value="${esc(c.ceo_title || "")}"></div>
-        <div><label>${L("اسم المعتمد (اختياري)", "Approver name (optional)")}</label><input id="psCN" value="${esc(c.ceo_name || "")}"></div>
         <div class="full"><label>${L("الملاحظات الافتراضية أسفل القائمة (سطر لكل ملاحظة)", "Default footer notes (one per line)")}</label><textarea id="psN" rows="4">${esc((c.notes || PL_NOTES).join("\n"))}</textarea></div>
       </div></div>
       <div class="pl-setg">
-        <div class="card"><h2>✍️ ${L("توقيع المعتمد", "Approver signature")}</h2>
-          <div class="pl-prev">${c.ceo_sig ? `<img src="${c.ceo_sig}">` : `<span class="note">${L("لا يوجد توقيع — المربع يُطبع فارغاً للتوقيع يدوياً", "No signature — box prints empty")}</span>`}</div>
-          <div class="row mt"><button class="btn sm ghost" id="psSig">📤 ${L("رفع صورة التوقيع", "Upload signature")}</button>${c.ceo_sig ? `<button class="btn sm red" id="psSigX">🗑️</button>` : ""}<span class="sp"></span><label class="chk"><input type="checkbox" id="psShS" ${c.show_sig ? "checked" : ""}> ${L("إظهار التوقيع في القائمة", "Show on list")}</label></div></div>
+        <div class="card"><h2>✍️ ${L("مربعات الاعتماد", "Approval boxes")}</h2>
+          <p class="note">${L("إعداد المحاسب • المراجعة • الرئيس التنفيذي: الأسماء وصور التوقيعات وإظهار أو إخفاء أي مربع (مشتركة مع نموذج العمولة).", "Accountant • Review • CEO: names, signatures and which boxes show (shared with the commission form).")}</p>
+          <div class="row mt"><button class="btn sm" id="psApv">✍️ ${L("تعديل الاعتمادات", "Edit approvals")}</button></div></div>
         <div class="card"><h2>🔵 ${L("الختم", "Stamp")}</h2>
           <div class="pl-prev">${c.stamp ? `<img src="${c.stamp}">` : `<span class="note">${L("لا يوجد ختم — المربع يُطبع فارغاً للختم يدوياً", "No stamp — box prints empty")}</span>`}</div>
           <div class="row mt"><button class="btn sm ghost" id="psSt">📤 ${L("رفع صورة الختم", "Upload stamp")}</button>${c.stamp ? `<button class="btn sm red" id="psStX">🗑️</button>` : ""}<span class="sp"></span><label class="chk"><input type="checkbox" id="psShT" ${c.show_stamp ? "checked" : ""}> ${L("إظهار الختم في القائمة", "Show on list")}</label></div></div>
         <div class="card"><h2>📄 ${L("خيارات الطباعة", "Print options")}</h2>
           <label class="chk"><input type="checkbox" id="psShP" ${c.show_pub ? "checked" : ""}> ${L("إظهار سطر «أُعدت ونُشرت بواسطة» أسفل القائمة", "Show 'Prepared & published by' line")}</label>
-          <p class="note">${L("مربع اعتماد الرئيس التنفيذي يُطبع فارغاً إلا إذا فعّلت إظهار التوقيع أو الختم. الختم يظهر في مربع مستقل في الوسط بين الملاحظات واعتماد الرئيس التنفيذي. تاريخ الاعتماد هو نفسه تاريخ سريان القائمة ويُحدد في نافذة تعديلها، وهو مستقل عن تاريخ الطباعة أو التصدير.", "The CEO box prints empty unless enabled. The stamp has its own box in the middle. The approval date is the list's effective date.")}</p></div>
+          <p class="note">${L("الختم يظهر في مربع مستقل بجانب الملاحظات، ومربعات الاعتماد أسفل القائمة. تاريخ الاعتماد هو تاريخ سريان القائمة.", "The stamp has its own box next to the notes; approval boxes print below the list. Approval date = effective date.")}</p></div>
       </div>`;
-    const grab = () => Object.assign(c, { title: $("psT").value.trim() || PL_CFG_DEF.title, ceo_title: $("psCT").value.trim() || PL_CFG_DEF.ceo_title, ceo_name: $("psCN").value.trim(), notes: $("psN").value.split("\n").map(x => x.trim()).filter(Boolean), show_sig: $("psShS").checked, show_stamp: $("psShT").checked, show_pub: $("psShP").checked });
-    $("psSig").onclick = async () => { grab(); const d = await plImgFile("sig"); if (d) { c.ceo_sig = d; c.show_sig = true; draw(); } };
+    const grab = () => Object.assign(c, { title: $("psT").value.trim() || PL_CFG_DEF.title, notes: $("psN").value.split("\n").map(x => x.trim()).filter(Boolean), show_stamp: $("psShT").checked, show_pub: $("psShP").checked });
+    $("psApv").onclick = () => { grab(); apvDlg(); };
     $("psSt").onclick = async () => { grab(); const d = await plImgFile("stamp"); if (d) { c.stamp = d; c.show_stamp = true; draw(); } };
-    if ($("psSigX")) $("psSigX").onclick = () => { grab(); c.ceo_sig = ""; c.show_sig = false; draw(); };
     if ($("psStX")) $("psStX").onclick = () => { grab(); c.stamp = ""; c.show_stamp = false; draw(); };
     $("psSv").onclick = async () => { grab(); await Store.put("plist", { ...c, id: "cfg" }); await Store.log("update", "plist", "cfg", L("إعدادات قائمة الأسعار", "Price list settings")); toast(L("✓ تم حفظ الإعدادات", "✓ Saved")); };
     if ($("psEd")) $("psEd").onclick = () => { if (cur.status === "draft") plEdit(cur.id); else plEdit(null); };

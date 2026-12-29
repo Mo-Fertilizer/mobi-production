@@ -9,8 +9,8 @@
    ===================================================================== */
 const fmtM = (n, d = 0) => d === 2 && n !== "" && n != null && isFinite(n) ? Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : fmt(n, d);
 const r2 = v => Math.round(num(v) * 100) / 100;
-// مراحل الكشف: إعداد المحاسب ← المراجعة ← اعتماد المدير العام
-const CST = () => ({ draft: ["📝", L("إعداد المحاسب", "Prepared")], reviewed: ["✔️", L("تمت المراجعة", "Reviewed")], approved: ["✅", L("معتمد من المدير العام", "Approved by GM")] });
+// مراحل الكشف: إعداد المحاسب ← المراجعة ← اعتماد الرئيس التنفيذي
+const CST = () => ({ draft: ["📝", L("إعداد المحاسب", "Prepared")], reviewed: ["✔️", L("تمت المراجعة", "Reviewed")], approved: ["✅", L("معتمد من الرئيس التنفيذي", "Approved by CEO")] });
 const cstTag = (st, saved = true) => !saved ? `<span class="tag gray">${L("جديدة — غير محفوظة", "New — not saved")}</span>` : `<span class="tag ${st === "approved" ? "green" : st === "reviewed" ? "blue" : "amber"}">${(CST()[st || "draft"] || CST().draft).join(" ")}</span>`;
 const canReview = () => isAdmin() || can("c.review"), canGM = () => isAdmin() || can("c.approve");
 const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -111,8 +111,8 @@ VIEW_FN["comm/calc"] = (m) => {
   commNorm(CM);
   const saved = Store.get("comm", CM.id), locked = (CM.status && CM.status !== "draft") || !edit;
   const inp = (path, v, o = {}) => locked ? `<span class="${o.cls || ""}">${o.txt ?? fmtM(v, 2)}</span>` : `<input class="q ${o.cls || ""}" style="width:${o.w || 120}px" inputmode="decimal" data-v="${path}" value="${esc(v ?? "")}">`;
-  m.innerHTML = `<div class="card"><h2>💰 ${esc(CM.title || L("عمولة الأسمدة", "Fertilizer commission"))} — ${esc(monthLabel(CM.month))} ${cstTag(CM.status, !!saved)} ${saved ? `<span class="note">${L("إعداد", "Prepared")}: ${esc(CM.prepared_by || CM.created_by_name || "—")}${CM.reviewed_by ? " • " + L("مراجعة", "Reviewed") + ": " + esc(CM.reviewed_by) : ""}${CM.approved_by ? " • " + L("المدير العام", "GM") + ": " + esc(CM.approved_by) : ""}</span>` : ""}
-      <span class="act">${can("x.export") ? `<button class="btn sm ghost" id="cmTpl">📥 ${L("ملف إدخال البيانات (Excel)", "Data entry file (Excel)")}</button>` : ""}${edit && !locked ? `<button class="btn sm ghost" id="cmImp" title="${L("ملف الإدخال، أو تقارير محاسبي الفروع (يمكن اختيار أكثر من ملف)", "Data file or branch accountant reports (multiple allowed)")}">📤 ${L("استيراد الملف / تقارير الفروع", "Import file / branch reports")}</button>` : ""}</span></h2>
+  m.innerHTML = `<div class="card"><h2>💰 ${esc(CM.title || L("عمولة الأسمدة", "Fertilizer commission"))} — ${esc(monthLabel(CM.month))} ${cstTag(CM.status, !!saved)} ${saved ? `<span class="note">${L("إعداد", "Prepared")}: ${esc(CM.prepared_by || CM.created_by_name || "—")}${CM.reviewed_by ? " • " + L("مراجعة", "Reviewed") + ": " + esc(CM.reviewed_by) : ""}${CM.approved_by ? " • " + L("الرئيس التنفيذي", "CEO") + ": " + esc(CM.approved_by) : ""}</span>` : ""}
+      <span class="act">${can("x.export") ? `<button class="btn sm ghost" id="cmTpl">📥 ${L("ملف إدخال البيانات (Excel)", "Data entry file (Excel)")}</button>` : ""}${edit && !locked ? `<button class="btn sm ghost" id="cmImp" title="${L("ملف الإدخال، أو تقارير محاسبي الفروع (يمكن اختيار أكثر من ملف)", "Data file or branch accountant reports (multiple allowed)")}">📤 ${L("استيراد الملف / تقارير الفروع", "Import file / branch reports")}</button><button class="btn sm" id="cmFromRep" title="${L("بناء العمولة من التقارير الشهرية التي سجلتها الفروع في الموقع لهذا الشهر", "Build from the monthly reports entered by branches")}">📋 ${L("من تقارير الفروع الشهرية", "From branch monthly reports")}</button>` : ""}</span></h2>
     <div class="toolbar"><label>${L("الشهر", "Month")} <input type="month" id="cmM" value="${esc(CM.month)}"></label>
       ${!locked ? `<label>${L("الضريبة %", "VAT %")} ${inp("vat", CM.vat, { w: 60 })}</label><label>${L("حد المديونية +90 يوم للحجز", "Debt 90+ hold limit")} ${inp("limit", CM.limit, { w: 110 })}</label><label>${esc(CM.baseline_label || L("متوسط التحصيلات الأساسي", "Baseline"))} ${inp("baseline", CM.baseline, { w: 120 })}</label>` : `<span class="note">${L("الضريبة", "VAT")} ${fmtM(CM.vat)}% • ${L("حد الحجز", "Hold limit")} ${fmtM(CM.limit)} • ${esc(CM.baseline_label || "")} ${fmtM(CM.baseline, 2)}</span>`}
       <span class="sp"></span>${edit && !locked && saved ? "" : ""}${edit && !locked ? `<button class="btn sm ghost" id="cmRe" title="${L("يعيد المستفيدين والنسب من شاشة «النسب والمستفيدون» مع الإبقاء على المبيعات والتحصيلات", "Reload beneficiaries/rates from setup, keep sales")}">🔄 ${L("تحديث النسب من الإعداد", "Reload rates")}</button>` : ""}</div>
@@ -132,10 +132,10 @@ VIEW_FN["comm/calc"] = (m) => {
       ${repsCard(CM)}
       <div class="form mt"><div class="full"><label>${L("ملاحظات", "Notes")}</label>${locked ? `<div>${esc(CM.notes || "—")}</div>` : `<input id="cmN" value="${esc(CM.notes || "")}">`}</div></div>
       <div class="row mt"><span class="sp"></span>
-        ${can("x.export") ? `<button class="btn ghost" id="cmPr">🖨️ ${L("طباعة", "Print")}</button><button class="btn ghost" id="cmPdf">📕 PDF</button><button class="btn ghost" id="cmJ">📗 ${L("قيد الصرف (Excel)", "Payment entry (Excel)")}</button>` : ""}${can("x.whatsapp") ? `<button class="btn wa" id="cmWa">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}
+        ${can("x.export") ? `<button class="btn ghost" id="cmPr">🖨️ ${L("طباعة", "Print")}</button><button class="btn ghost" id="cmPdf">📕 PDF</button>${canApv() ? `<button class="btn ghost" id="cmApv" title="${L("أسماء وتوقيعات مربعات الاعتماد وإظهارها", "Approval names & signatures")}">✍️ ${L("الاعتمادات", "Approvals")}</button>` : ""}<button class="btn ghost" id="cmJ">📗 ${L("قيد الصرف (Excel)", "Payment entry (Excel)")}</button><button class="btn ghost" id="cmJ2" title="${L("نفس القيد بصيغة Excel 97-2003 إن لم يقبل المتكامل الصيغة الحديثة", "Same entry as Excel 97-2003")}">📗 ${L("قيد الصرف .xls", "Entry .xls")}</button>` : ""}${can("x.whatsapp") ? `<button class="btn wa" id="cmWa">🟢 ${L("واتساب", "WhatsApp")}</button>` : ""}
         ${edit && !locked ? `<button class="btn" id="cmSv">💾 ${L("حفظ", "Save")}</button>` : ""}
         ${canReview() && saved && (CM.status || "draft") === "draft" ? `<button class="btn" id="cmRv">✔️ ${L("تمت المراجعة", "Mark reviewed")}</button>` : ""}
-        ${canGM() && saved && CM.status === "reviewed" ? `<button class="btn green" id="cmAp">✅ ${L("اعتماد المدير العام", "GM approval")}</button>` : ""}
+        ${canGM() && saved && CM.status === "reviewed" ? `<button class="btn green" id="cmAp">✅ ${L("اعتماد الرئيس التنفيذي", "CEO approval")}</button>` : ""}
         ${(canReview() || canGM()) && saved && CM.status && CM.status !== "draft" ? `<button class="btn ghost" id="cmUn">↩️ ${L("إرجاع للمحاسب للتعديل", "Return to accountant")}</button>` : ""}
         ${isAdmin() && saved && CM.status !== "approved" ? `<button class="btn red" id="cmDel">🗑️</button>` : ""}
       </div></div>`;
@@ -187,14 +187,17 @@ VIEW_FN["comm/calc"] = (m) => {
   };
   if ($("cmSv")) $("cmSv").onclick = () => doSave();
   if ($("cmRv")) $("cmRv").onclick = async () => { if (!await ask(L(`تأكيد مراجعة عمولة ${monthLabel(CM.month)}؟`, "Confirm review?"))) return; await doSave("reviewed"); };
-  if ($("cmAp")) $("cmAp").onclick = async () => { if (!await ask(L(`اعتماد عمولة ${monthLabel(CM.month)} من المدير العام؟`, "GM approval?"))) return; await doSave("approved"); };
+  if ($("cmAp")) $("cmAp").onclick = async () => { if (!await ask(L(`اعتماد عمولة ${monthLabel(CM.month)} من الرئيس التنفيذي؟`, "CEO approval?"))) return; await doSave("approved"); };
   if ($("cmUn")) $("cmUn").onclick = async () => { if (!await ask(L("إرجاع الكشف للمحاسب للتعديل؟ ستُلغى المراجعة والاعتماد.", "Return to accountant? Review and approval are cleared."))) return; await doSave("draft"); };
   if ($("cmDel")) $("cmDel").onclick = async () => { if (!await ask(L("حذف عمولة هذا الشهر؟", "Delete this month?"))) return; await Store.del("comm", CM.id); await Store.log("delete", "comm", CM.month, ""); CM = null; route(true); };
   const file = () => `Commission_${CM.month}`;
   if ($("cmPr")) $("cmPr").onclick = () => printDoc(withDoc(() => commDocHtml(commCalc(CM))));
   if ($("cmPdf")) $("cmPdf").onclick = () => savePdf(withDoc(() => commDocHtml(commCalc(CM))), file());
   if ($("cmWa")) $("cmWa").onclick = () => { const C = commCalc(CM); sendWhatsApp(withDoc(() => commDocHtml(C)), file(), `${C.title} — ${monthLabel(C.month)}\n${L("إجمالي العمولة", "Total commission")}: ${fmtM(C.T.comm, 2)}\n${L("المصروف", "Paid")}: ${fmtM(C.T.paid, 2)}\n${L("محجوز", "Held")}: ${fmtM(C.T.held, 2)}`, ""); };
+  if ($("cmApv")) $("cmApv").onclick = () => apvDlg();
   if ($("cmJ")) $("cmJ").onclick = () => commJournal(commCalc(CM));
+  if ($("cmJ2")) $("cmJ2").onclick = () => commJournal(commCalc(CM), "xls");
+  if ($("cmFromRep")) $("cmFromRep").onclick = () => mrepToComm(CM.month);
   if ($("cmTpl")) $("cmTpl").onclick = () => commTemplate(CM);
   if ($("cmImp")) $("cmImp").onclick = () => { const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".xlsx,.xls,.xlsm"; inp.multiple = true; inp.onchange = () => commImport([...inp.files]); inp.click(); };
 };
@@ -241,26 +244,30 @@ function commDocHtml(C) {
       <div class="cm-sum">${L("تم احتساب عمولة", "Commission calculated")} <b>${fmtM(T.comm, 2)}</b><br>${L("عن تحصيلات بدون الضريبة", "on net collections of")} <b>${fmtM(T.net, 2)}</b><br>${L("المصروف", "Paid")} <b>${fmtM(T.paid, 2)}</b> • ${L("المحجوز", "Held")} <b>${fmtM(T.held, 2)}</b></div>
     </div>
     ${C.notes ? `<div class="cm-sum" style="background:#f6f9f9;text-align:start"><b>${L("ملاحظات", "Notes")}:</b> ${esc(C.notes)}</div>` : ""}
-    <div class="sig cm-sig">${C.prepared_by || C.created_by_name ? sigCell(L("إعداد المحاسب", "Prepared by accountant"), C.prepared_by || C.created_by_name, C.prepared_email || C.created_by) : `<div>${L("إعداد المحاسب", "Prepared by accountant")}<br>&nbsp;</div>`}${C.reviewed_by ? sigCell(L("المراجعة", "Reviewed by"), C.reviewed_by, C.reviewed_email) : `<div>${L("المراجعة", "Reviewed by")}<br>&nbsp;</div>`}${C.approved_by ? sigCell(L("المدير العام", "General manager"), C.approved_by, C.approved_email) : `<div>${L("المدير العام", "General manager")}<br>&nbsp;</div>`}</div>`, { no: C.month, sub: today() });
+    ${apvBoxes("comm", { acct: { name: C.prepared_by || C.created_by_name, email: C.prepared_email || C.created_by }, rev: { name: C.reviewed_by, email: C.reviewed_email }, ceo: { name: C.approved_by, email: C.approved_email } })}`, { no: C.month, sub: today() });
   return html.replace('<div class="doc"', '<div class="doc cm1" data-fit="1"');
 }
 
 /* ---------- قيد الصرف (Excel): مدين لكل مستفيد ودائن البنك ---------- */
-function commJournal(C) {
+function commJournal(C, fmtX = "xlsx") {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  // نفس تنسيق قيود الاستيراد في المتكامل: الحساب | مدين | دائن | البيان — سطر مدين للمستفيد يقابله سطر دائن للبنك
-  const P = commPayees(C).filter(p => p.paid > 0), bank = String(C.bank_acct || "");
-  const desc = p => `${C.title || "عمولة الأسمدة"} عن شهر ${monthLabel(C.month)} - ${p.branch === L("كل الفروع", "All branches") ? "عمولة على إجمالي الفروع" : "فرع " + p.branch} - ${p.name}`;
-  const aoa = [["الحساب Account code", "مدين Debit", "دائن Credit", "البيان Description"]];
-  P.forEach(p => { const v = r2(p.paid), d = desc(p); aoa.push([String(p.acct || ""), v, 0, d], [bank, 0, v, d]); });
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  for (let r = 1; r < aoa.length; r++) { const a = XLSX.utils.encode_cell({ r, c: 0 }); ws[a] = { t: "s", v: String(aoa[r][0]) }; [1, 2].forEach(c => { const k = XLSX.utils.encode_cell({ r, c }); if (ws[k]) ws[k].z = "0.00"; }); }
+  // نفس شكل القيد المقبول في استيراد المتكامل: الحساب (نص) | مدين | دائن | البيان — أرقام برقمين عشريين فقط
+  // سطر مدين للمستفيد يقابله سطر دائن للبنك. الملف بجدول نصوص مشتركة (كما يحفظه Excel) واتجاه الورقة من اليسار
+  const P = commPayees(C).filter(p => p.paid > 0), bank = String(C.bank_acct || "").trim();
+  const desc = p => `${C.title || "عمولة الأسمدة"} عن شهر ${monthLabel(C.month)} - ${p.branch === L("كل الفروع", "All branches") ? "عمولة على إجمالي الفروع" : "فرع " + p.branch} - ${p.name}`.replace(/[\u2066-\u2069\u200e\u200f]/g, "").replace(/\s+/g, " ").trim();
+  const rows = []; P.forEach(p => { const v = Math.round(p.paid * 100) / 100, d = desc(p); rows.push([String(p.acct || "").trim(), v, 0, d], [bank, 0, v, d]); });
+  const ws = {}, hd = ["الحساب Account code", "مدين Debit", "دائن Credit", "البيان Description"];
+  hd.forEach((h, c) => ws[XLSX.utils.encode_cell({ r: 0, c })] = { t: "s", v: h });
+  rows.forEach((r, i) => { const R = i + 1; ws[XLSX.utils.encode_cell({ r: R, c: 0 })] = { t: "s", v: r[0], z: "@" }; [1, 2].forEach(c => ws[XLSX.utils.encode_cell({ r: R, c })] = { t: "n", v: r[c], z: "0.00", w: r[c].toFixed(2) }); ws[XLSX.utils.encode_cell({ r: R, c: 3 })] = { t: "s", v: r[3] }; });
+  ws["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: 3 } });
   ws["!cols"] = [{ wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 70 }];
-  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
-  XLSX.writeFile(wb, `Commission_Entry_${C.month}.xlsx`); Store.log("export", "comm", C.month, "journal");
-  const miss = P.filter(p => !p.acct).map(p => p.name), held = commPayees(C).filter(p => p.held && p.amt > 0);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
+  XLSX.writeFile(wb, `Commission_Entry_${C.month}.${fmtX}`, { bookType: fmtX === "xls" ? "biff8" : "xlsx", bookSST: true, compression: true }); Store.log("export", "comm", C.month, "journal " + fmtX);
+  const dr = r2(rows.reduce((a, r) => a + r[1], 0)), cr = r2(rows.reduce((a, r) => a + r[2], 0));
+  const miss = P.filter(p => !String(p.acct || "").trim()).map(p => p.name), held = commPayees(C).filter(p => p.held && p.amt > 0);
   if (miss.length || !bank) toast(L("⚠ بدون رقم حساب: ", "⚠ Missing account no: ") + [...miss, ...(bank ? [] : [L("البنك", "Bank")])].join("، "), 6000);
-  else if (held.length) toast(L(`✓ تم التصدير — ${held.length} مستفيد محجوز غير مدرج في القيد`, `✓ Exported — ${held.length} held not included`), 5000);
+  else if (dr !== cr) toast(L("⚠ القيد غير متوازن", "⚠ Entry not balanced"), 6000);
+  else toast(L(`✓ تم التصدير — ${rows.length} سطر • مدين = دائن = ${fmt(dr, 2)}`, `✓ Exported — ${rows.length} lines • ${fmt(dr, 2)}`) + (held.length ? L(` — ${held.length} محجوز غير مدرج`, ` — ${held.length} held not included`) : ""), 6000);
 }
 
 /* ---------- ملف إدخال البيانات: نفس شكل «التقرير الشهري لمندوبين الفروع» الذي يرسله محاسب الفرع ----------
@@ -299,7 +306,7 @@ function commTemplate(M) {
   ws["!cols"] = [{ wch: 11 }, { wch: 16 }, { wch: 32 }, ...RC.slice(1, -1).map(() => ({ wch: 15 })), { wch: 36 }];
   ws["!autofilter"] = { ref: `A${HR}:${XLSX.utils.encode_col(head.length - 1)}${aoa.length}` };
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "بيانات العمولة Data"); wb.Workbook = { Views: [{ RTL: true }] };
-  XLSX.writeFile(wb, `Commission_Data_${M.month}.xlsx`); Store.log("export", "comm", M.month, "template");
+  XLSX.writeFile(wb, `Commission_Data_${M.month}.xlsx`, { bookSST: true }); Store.log("export", "comm", M.month, "template");
   toast(L("✓ تم تنزيل الملف — ورقة واحدة لكل الفروع (سطر لكل مندوب). املأه ثم استورده", "✓ Downloaded — one sheet for all branches"), 5000);
 }
 // ورقة واحدة لكل الفروع → {meta, blocks[]}
@@ -315,6 +322,7 @@ function parseAllSheet(rows) {
     const row = rows[r] || [], o = {};
     REP_COLS().forEach(([k]) => { const v = idx[k] >= 0 ? row[idx[k]] : ""; o[k] = k === "name" || k === "notes" ? String(v ?? "").trim() : (v === "" || v == null ? 0 : (typeof v === "number" ? v : num(String(v).replace("%", "")) / (/%/.test(String(v)) ? 100 : 1))); });
     if (!o.name && !o.notes && !["sales", "sales_cmp", "coll", "coll_cmp", "coll90", "debt90"].some(k => num(o[k]))) continue;
+    if (/^(الإجمالي|الاجمالي|إجمالي|اجمالي|total)/i.test(o.name)) continue;
     const bn = cBr >= 0 ? String(row[cBr] ?? "").trim() : "";
     const code = codeKey(String(row[cCode] ?? "").trim()) || brCodeOf(bn) || "";
     const key = code || "?" + bn;
@@ -347,6 +355,7 @@ function parseRepSheet(rows, sheetName) {
     const row = rows[r] || [], o = {};
     REP_COLS().forEach(([k]) => { const v = idx[k] >= 0 ? row[idx[k]] : ""; o[k] = k === "name" || k === "notes" ? String(v ?? "").trim() : (v === "" || v == null ? 0 : (typeof v === "number" ? v : num(String(v).replace("%", "")) / (/%/.test(String(v)) ? 100 : 1))); });
     if (!o.name && !o.notes && !["sales", "sales_cmp", "coll", "coll_cmp", "coll90", "debt90"].some(k => num(o[k]))) continue;
+    if (/^(الإجمالي|الاجمالي|إجمالي|اجمالي|total)/i.test(o.name)) continue;
     reps.push(o);
   }
   if (!code) code = brCodeOf(brName) || String(sheetName || "").match(/^(\d+)-/)?.[1] || brCodeOf(sheetName);
@@ -371,8 +380,14 @@ async function commImport(files) {
       }
     }
     if (!blocks.length) throw new Error(L("لم أجد في الملف جدول «إسم المندوب / مبيعات الشهر / تحصيل الشهر»", "No representative table found"));
+    commApply(blocks, meta);
+  } catch (e) { toast("⚠ " + (e.message || e), 7000); }
+}
+// تطبيق تقارير المندوبين (من ملف أو من «التقرير الشهري للفروع» في الموقع) على عمولة الشهر
+function commApply(blocks, meta, ymForce, srcNote) {
     const mv = k => { const r = (meta || []).find(x => String(x[0]).trim().startsWith(k)); return r ? r[1] : ""; };
     let ym = String(mv("الشهر") || "").trim(); if (/^\d{4}-\d{1,2}$/.test(ym)) ym = ym.slice(0, 5) + pad(ym.slice(5), 2); else ym = blocks.find(b => b.month)?.month || (CM ? CM.month : prevMonth());
+    if (ymForce) ym = ymForce;
     const ex = commRec("M-" + ym);
     if (ex && ex.status && ex.status !== "draft") throw new Error(L("عمولة هذا الشهر مراجعة أو معتمدة — أرجعها للمحاسب أولاً", "This month is reviewed/approved — return it first"));
     const M = CM && CM.month === ym ? CM : (ex || newMonthRec(ym));
@@ -394,9 +409,9 @@ async function commImport(files) {
       done.push(`${g.code}-${g.name}`);
     });
     commNorm(M); M.id = "M-" + ym; M.month = ym; M.status = "draft"; CM = M;
+    if (srcNote) M.src_note = srcNote;
     toast(L(`✓ تم استيراد ${done.length} فرع (${done.join("، ")})`, `✓ Imported ${done.length} branches`) + (unknown.length ? L(` — لم أتعرف على: ${unknown.join("، ")}`, ` — unknown: ${unknown.join(", ")}`) : "") + L(" — راجع ثم اضغط حفظ", " — review then Save"), 8000);
     if (location.hash !== "#comm/calc") go("comm", "calc"); else route(true);
-  } catch (e) { toast("⚠ " + (e.message || e), 7000); }
 }
 
 /* ============================ سجل العمولات ============================ */

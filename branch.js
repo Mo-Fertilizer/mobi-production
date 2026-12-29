@@ -377,8 +377,8 @@ function editBranch(code) {
   };
   if ($("ebAdd")) {
     $("ebAdd").onclick = () => { const e = $("ebAddU").value; if (!e) return; const u = uOf(e); const factory = (u.perms || []).some(p => /^v\./.test(p) && !["v.branch", "v.plist", "v.home"].includes(p));
-      u.perms = [...new Set([...u.perms, brTag, "v.branch", "v.plist", "b.items", "b.request", ...(factory ? [] : ["b.only"])])]; drawU(); };
-    $("ebNU").onclick = () => { closeDlg(); editUser(null, { perms: ["v.branch", "v.plist", "b.items", "b.request", "b.only", "x.export", "x.whatsapp", brTag] }); toast(L("أدخل اسم المستخدم وبريده — صلاحيات الفرع محددة مسبقاً", "Enter name & email — branch permissions are preset"), 5000); };
+      u.perms = [...new Set([...u.perms, brTag, "v.branch", "v.plist", "b.items", "b.request", "b.mrep", ...(factory ? [] : ["b.only"])])]; drawU(); };
+    $("ebNU").onclick = () => { closeDlg(); editUser(null, { perms: ["v.branch", "v.plist", "b.items", "b.request", "b.mrep", "b.only", "x.export", "x.whatsapp", brTag] }); toast(L("أدخل اسم المستخدم وبريده — صلاحيات الفرع محددة مسبقاً", "Enter name & email — branch permissions are preset"), 5000); };
     drawU();
   }
   if ($("ebX")) $("ebX").onclick = async () => { if (!await ask(L("حذف الفرع؟", "Delete branch?"))) return; await Store.del("branches", b.code); await Store.log("delete", "branches", b.code, b.name); closeDlg(); route(true); };
@@ -393,7 +393,7 @@ function editBranch(code) {
 }
 
 // صلاحيات مستخدم الفرع التي تُدار من شاشة الفرع
-const BR_UPERMS = () => [["b.request", L("إنشاء طلبات تحويل", "Create transfers")], ["v.plist", L("قائمة الأسعار", "Price list")], ["b.items", L("الأصناف المتاحة", "Available items")], ["x.export", L("طباعة وتصدير", "Print / export")], ["x.whatsapp", L("واتساب", "WhatsApp")], ["b.only", L("مستخدم فرع فقط", "Branch-only")]];
+const BR_UPERMS = () => [["b.request", L("إنشاء طلبات تحويل", "Create transfers")], ["b.mrep", L("التقرير الشهري للمندوبين", "Reps monthly report")], ["v.plist", L("قائمة الأسعار", "Price list")], ["b.items", L("الأصناف المتاحة", "Available items")], ["x.export", L("طباعة وتصدير", "Print / export")], ["x.whatsapp", L("واتساب", "WhatsApp")], ["b.only", L("مستخدم فرع فقط", "Branch-only")]];
 
 /* ============================ الأصناف المتاحة للفروع ============================ */
 VIEW_FN["branch/items"] = (m) => {
@@ -410,7 +410,7 @@ VIEW_FN["branch/items"] = (m) => {
 };
 
 /* ============================ إنشاء حسابات مسئولي الفروع دفعة واحدة ============================ */
-const BR_MGR_PERMS = code => ["v.branch", "v.plist", "b.items", "b.request", "b.only", "x.export", "x.whatsapp", "br:" + code];
+const BR_MGR_PERMS = code => ["v.branch", "v.plist", "b.items", "b.request", "b.mrep", "b.only", "x.export", "x.whatsapp", "br:" + code];
 function brAccounts(pre) {
   if (!isAdmin()) return toast(L("للمدير فقط", "Admins only"));
   const B = branchesSorted().filter(b => b.active !== false);
@@ -426,7 +426,7 @@ function brAccounts(pre) {
   $("baTpl").onclick = () => {
     const aoa = [["كود الفرع\nBranch code", "الفرع\nBranch", "اسم المسئول\nManager name", CLOUD ? "البريد الإلكتروني\nEmail" : "اسم المستخدم\nUsername", ...(CLOUD ? [] : ["كلمة المرور\nPassword"])], ...R.map(r => [r.code, r.name, r.full_name, r.email, ...(CLOUD ? [] : [r.pass])])];
     const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [{ wch: 12 }, { wch: 20 }, { wch: 28 }, { wch: 34 }, { wch: 14 }];
-    const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "مسئولو الفروع Managers"); XLSX.writeFile(wb, `Branch_Managers_${today()}.xlsx`);
+    const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, "مسئولو الفروع Managers"); XLSX.writeFile(wb, `Branch_Managers_${today()}.xlsx`, { bookSST: true });
   };
   $("baImp").onclick = async () => {
     const f = await pickFile(".xlsx,.xls"); if (!f) return;

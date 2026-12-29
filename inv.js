@@ -15,6 +15,8 @@ const INV_STEPS0 = [
   "الأصناف الموجودة فعلياً وغير المدرجة بالكشف تُضاف في الأسطر الإضافية في نهاية كشف المستودع.",
   "يوقّع جميع أعضاء اللجنة وأمين المستودع على كل صفحة من صفحات المحضر."
 ];
+// وحدات الجرد الافتراضية للأصناف من المتكامل (صور أحمد 2026-12-29): كود الوحدة، و«عبوة 25 كجم» و«زجاجة» تُعدّ في عمود الحبة
+const INV_CUNIT0 = {"111SOPJ": "31", "111URB": "31", "1130050": "31", "1131050": "25|عبوة 25 كجم", "113112819": "31", "11311281950": "31", "113112919": "31", "113121217": "31", "11312306": "31", "113132314": "31", "113143810": "31", "11314406": "31", "113151515": "31", "11315388": "31", "11316406": "31", "11318185": "31", "113181851": "31", "11318185125": "25|عبوة 25 كجم", "113201010": "31", "11320101050": "31", "113202015": "31", "11320201525": "31", "1132050": "25|عبوة 25 كجم", "11323230": "31", "113301010": "31", "121HUMICP": "20", "121MGS": "20", "121MPJ": "31", "121PAB": "31", "121SOPPJ": "31", "121UP": "31", "121UPS": "31", "12211076L": "25", "1230050L": "23", "1230050S": "15", "1230050ULTRA": "23", "1230060S": "23", "12305234S": "15", "12305234S20": "15", "12305234SEQ": "23", "1230850": "23", "1230850L": "15", "1230850L24": "23", "1230850L28": "15", "1230850LEQ": "23", "1230850MG17L": "15", "12310610LEQ": "23", "1231077L15": "25|زجاجة", "1231176L": "23", "1231176L15": "23", "123120016L": "23", "12312610S": "23", "123150025CAO": "15", "1231588L15": "23", "123200510L": "23", "123252518S": "15", "123252518S20": "15", "123252518SEQ": "23", "1232528L": "23", "1232528L24": "15", "1232528LEQ": "23", "1235753L": "15", "1235753L24": "15", "1235753L25": "15", "1235753LEQ": "23", "123755L15": "23", "123HL": "15", "1330050": "31", "13300951": "25|عبوة 25 كجم", "13305234": "31", "1331001054": "31", "1331050": "25|عبوة 25 كجم", "1331051": "25|عبوة 25 كجم", "133121236": "31", "133130342": "31", "133130343": "31", "13315133": "31", "133151530": "31", "13315233": "25|عبوة 25 كجم", "133153015": "31", "13317440": "31", "133202020": "31", "1334005": "31", "13340051": "25|عبوة 25 كجم", "133550153": "31", "133AM": "31", "111COLOR/GR": "31", "111DAPJ": "31", "111FB": "31", "111RO": "31", "1120050": "25", "112105025": "25", "112112819": "25", "112121217": "25", "112123006": "25", "11212300625": "25", "112143810": "25", "11214406": "25", "112151515": "25", "11215151525": "25", "112153808": "25", "112164006": "25", "11218185": "25", "1121818525": "25", "112201010": "25", "112202015": "25", "11220201525": "25", "1122050": "25", "1122323": "25", "1122323025": "25", "112SP": "25", "112SPJ": "25", "121AMA": "31", "121ANTIF": "31", "121AS": "31", "121BA": "31", "121BASIC DYE": "31", "121BLUE": "31", "121BWATER": "31", "121CA": "31", "121CE": "31", "121CNG": "31", "121CUS": "31", "121CUSM": "31", "121DE": "31", "121FE": "31", "121FES": "31", "121GREEN": "31", "121MAP": "31", "121ME": "31", "121MNS": "31", "121MNSM": "31", "121PH": "31", "121PNJ": "31", "121PNK": "31", "121SEP": "31", "121ZE": "31", "121ZNM": "31", "121ZNS": "31", "122 SHOPING": "11", "1220050S": "25", "1220060S": "25", "12205234S": "25", "12205234SEQ": "25", "1220850L": "25", "1220850LEQ": "25", "12210610LEQ": "25", "12212610S": "25", "12217440S": "25", "1221L": "25", "122200510L": "25", "122252518S": "25", "122252518SEQ": "25", "1222528L": "25", "1222528LEQ": "25", "1225753L": "25", "1225753LEQ": "25", "122HAP": "25", "122HUMIC": "25", "122L15": "25", "122LINER": "25", "122PALLET": "25", "122STROLLN": "28", "131ANTICAKE": "31", "1320050": "25", "13205234": "25", "1321050": "25", "1321051": "25", "132105510": "25", "13212610": "25", "132130342": "25", "132130343": "25", "13215132": "25", "13215133": "25", "132151530": "25", "13215233": "25", "132153015": "25", "13217440": "25", "132202015": "25", "132202020N": "25", "132281414": "25", "132301010": "25", "1324005": "25", "13240051": "25", "1325L": "25", "142": "15"};
 // فروع المخصبات: الرياض (المصنع) بها مخزن 11 و 12، والباقي مخزن 11 (إنتاج تام) فقط
 const INV_BR0 = [["1", ["11", "12"]], ["2", ["11"]], ["5", ["11"]], ["7", ["11"]], ["10", ["11"]], ["16", ["11"]]];
 // أمناء المستودعات (من قائمة انحرافات الجرد) — قابلة للتعديل من الإعدادات
@@ -29,7 +31,7 @@ const canInvAp = () => isAdmin() || can("i.approve");
 function invCfg() {
   const c = Store.get("inv", "cfg") || {};
   return { units: c.units && c.units.length ? c.units : INV_UNITS0.map(u => ({ code: u[0], name: u[1], en: u[2] })), st: { ...INV_ST0, ...(c.st || {}) }, rows: c.rows || 3, branches: c.branches && c.branches.length ? c.branches : INV_BR0.map(b => ({ code: b[0], stores: b[1] })), extra: c.extra ?? 10, per_page: c.per_page || 16,
-    keeper: c.keeper || {}, chair: c.chair || "", m1: c.m1 || "", m2: c.m2 || "", steps: c.steps && c.steps.length ? c.steps : INV_STEPS0, store_name: { ...(c.store_name || {}) } };
+    keeper: c.keeper || {}, chair: c.chair || "", m1: c.m1 || "", m2: c.m2 || "", steps: c.steps && c.steps.length ? c.steps : INV_STEPS0, cunit: { ...INV_CUNIT0, ...(c.cunit || {}) }, store_name: { ...(c.store_name || {}) } };
 }
 const invStoreName = (st, cfg, br) => { const base = (cfg || invCfg()).store_name[st] || L(...(INV_NAME[st] || ["مستودع " + st, "Store " + st])); return br && String(br) !== invFactoryBr() ? base.replace(/\s*—\s*المخصبات الزراعية$/, "") + ` — ${L("فرع", "Branch")} ${invBrName(br)}` : base; };
 const invBrTitle = r => `${L("فرع", "Branch")} ${invBrName(r.branch || invFactoryBr())} — ${L("رقم", "No.")} (${r.branch || invFactoryBr()})`;
@@ -70,7 +72,23 @@ function invSortLines(lines, store) {
   return lines.map((ln, i) => [ln, i]).sort(([a, i], [b, j]) => (a.extra ? 1 : 0) - (b.extra ? 1 : 0) || pc(a) - pc(b) || (ord.get(String(a.item)) ?? 1e9) - (ord.get(String(b.item)) ?? 1e9) || String(a.item).localeCompare(String(b.item), "en", { numeric: false }) || i - j).map(x => x[0]);
 }
 const invSec = ln => { if (ln.kind === "fg") { const p = Store.get("products", ln.item); return String((p && p.grp) || ln.grp || "").toUpperCase(); } const t = ln.typ || (Store.get("materials", ln.item) || {}).typ; return t === "pack" ? "PACKING" : t === "raw" ? "RAW MATERIAL" : String(t || "").toUpperCase(); };
-const invUnitLine = ln => `${L("الوحدة", "Unit")}: ${ln.uname || "—"}${ln.ucode ? ` (${ln.ucode})` : ""} • ${invSec(ln) || "—"}`;
+// وحدة الجرد الافتراضية للصنف (من ملف الوحدات الافتراضية في المتكامل) — يُعدّ بها الصنف ويُميَّز عمودها في القائمة
+const invCU = (ln, cfg) => { cfg = cfg || invCfg(); const c = cfg.cunit[String(ln.item)]; if (!c) return null; const [code, lbl] = String(c).split("|"); const u = invU(cfg, code); return lbl ? { ...u, name: lbl, en: lbl === "زجاجة" ? "Bottle" : /عبوة/.test(lbl) ? "25 kg bag" : u.en } : u; };
+const invUnitLine = (ln, cfg) => { const cu = invCU(ln, cfg); return `${L("الوحدة", "Unit")}: ${ln.uname || "—"}${ln.ucode ? ` (${ln.ucode})` : ""} • ${invSec(ln) || "—"}${cu ? ` • ${L("وحدة الجرد", "Count unit")}: ${cu.name}${cu.en && DOCMODE !== "ar" ? " " + cu.en : ""} (${cu.code})` : ""}`; };
+// استيراد الوحدات الافتراضية: ملف فيه كود الصنف ووحدته (اسم الوحدة أو كودها)
+async function invCunitImport() {
+  const f = await pickFile(".xlsx,.xls,.csv,.txt"); if (!f) return;
+  try {
+    const rows = await readErpTable(f), cfg = invCfg(), map = {}, bad = new Set();
+    const known = new Set([...Store.list("products").map(p => String(p.code)), ...Store.list("materials").map(m => String(m.code))]);
+    const uOf = v => { const t = String(v ?? "").trim(); if (!t) return null; const n = arNorm(t); return cfg.units.find(u => String(u.code) === t || arNorm(u.name) === n || String(u.en || "").toLowerCase() === t.toLowerCase()) || null; };
+    rows.forEach(r => { const cells = r.map(x => String(x ?? "").trim()); const ci = cells.findIndex(x => known.has(x)); if (ci < 0) return; let u = null; for (let k = 0; k < cells.length && !u; k++) if (k !== ci) u = uOf(cells[k]); if (u) map[cells[ci]] = String(u.code); else bad.add(cells[ci]); });
+    const n = Object.keys(map).length; if (!n) throw new Error(L("لم أجد أكواد أصناف معروفة مع وحداتها في الملف", "No known item codes with units found"));
+    const rec = { ...(Store.get("inv", "cfg") || {}), id: "cfg", cunit: { ...cfg.cunit, ...map } };
+    await Store.put("inv", rec); Store.log("update", "inv", "cfg", `count units ${n}`);
+    toast(L(`✓ تم حفظ وحدة الجرد لـ ${n} صنف`, `✓ Count unit saved for ${n} items`) + (bad.size ? L(` — ${bad.size} صنف بوحدة غير معروفة`, ` — ${bad.size} unknown units`) : ""), 7000); closeDlg(); route(true);
+  } catch (e) { toast("⚠ " + (e.message || e), 7000); }
+}
 function invItems(store, cfg) {
   if (String(store) === String(S().store_fg || "11")) return productsSorted().filter(p => p.active !== false && String(p.store || S().store_fg) === String(store)).map(p => ({ kind: "fg", item: p.code, name: p.name, add_code: p.add_code || addCodeOf(p.code), unit: p.unit, pack: p.pack, grp: p.grp }));
   return Store.list("materials").filter(m => m.active !== false && String(m.store || S().store_raw) === String(store)).sort((a, b) => String(a.typ).localeCompare(String(b.typ)) || String(a.code).localeCompare(String(b.code))).map(m => ({ kind: "raw", item: m.code, name: m.name, add_code: addCodeOf(m.code), unit: m.unit, typ: m.typ }));
@@ -168,13 +186,17 @@ function invCfgDlg() {
       <div><label>${L("عضو اللجنة", "Member")}</label><input id="icM1" value="${esc(cfg.m1)}"></div><div><label>${L("عضو اللجنة", "Member")}</label><input id="icM2" value="${esc(cfg.m2)}"></div>
     </div>
     <label class="mt">${L("إجراءات وتعليمات الجرد (سطر لكل بند)", "Count instructions (one per line)")}</label><textarea id="icS" rows="8">${esc(cfg.steps.join("\n"))}</textarea>
+    <h3 class="mt">${L("وحدة الجرد الافتراضية لكل صنف", "Default count unit per item")}</h3>
+    <p class="note">${L("ارفع ملف الوحدات الافتراضية للأصناف من المتكامل (كود الصنف + الوحدة باسمها أو كودها). تظهر وحدة الجرد أسفل اسم الصنف ويُميَّز عمودها باللون الأصفر في قوائم الجرد.", "Upload the ERP default units file (item code + unit name or code). The count unit shows under the item name and its column is highlighted.")} ${L("المسجل حالياً", "Saved")}: <b>${Object.keys(cfg.cunit).length}</b> ${L("صنف", "items")}</p>
+    <div class="row"><button class="btn sm ghost" id="icCU">📤 ${L("استيراد الوحدات الافتراضية", "Import default units")}</button></div>
     <div class="toolbar mt"><button class="btn" id="icSave">💾 ${L("حفظ", "Save")}</button></div>`, "wide");
+  $("icCU").onclick = () => invCunitImport();
   $("icAdd").onclick = () => $("icU").insertAdjacentHTML("beforeend", invCfgRow({ code: "", name: "", en: "" }, cfg));
   b.onclick = e => { const x = e.target.closest("[data-rmu]"); if (x) x.closest("tr").remove(); };
   $("icSave").onclick = async () => {
     const units = [], st = { "11": [], "12": [] };
     $$("#icU tr").forEach(tr => { const g = k => tr.querySelector(`[data-k="${k}"]`); const u = { code: g("code").value.trim(), name: g("name").value.trim(), en: g("en").value.trim() }; if (!u.name) return; units.push(u); if (g("s11").checked) st["11"].push(u.code); if (g("s12").checked) st["12"].push(u.code); });
-    await Store.put("inv", { id: "cfg", units, st, rows: Math.max(1, +$("icR").value || 3), branches: $$("#icB tr").map(tr => ({ code: tr.dataset.b, stores: ["11", "12"].filter(k => tr.querySelector(`[data-s="${k}"]`).checked) })).filter(x => x.stores.length).sort((a, b) => brCmp(a.code, b.code)), extra: Math.max(0, +$("icX").value || 0), per_page: Math.max(6, +$("icP").value || 16), keeper: Object.fromEntries($$("#icB tr").flatMap(tr => ["11", "12"].map(k => [`${tr.dataset.b}-${k}`, tr.querySelector(`[data-kp="${k}"]`).value.trim()]))),
+    await Store.put("inv", { id: "cfg", cunit: invCfg().cunit, units, st, rows: Math.max(1, +$("icR").value || 3), branches: $$("#icB tr").map(tr => ({ code: tr.dataset.b, stores: ["11", "12"].filter(k => tr.querySelector(`[data-s="${k}"]`).checked) })).filter(x => x.stores.length).sort((a, b) => brCmp(a.code, b.code)), extra: Math.max(0, +$("icX").value || 0), per_page: Math.max(6, +$("icP").value || 16), keeper: Object.fromEntries($$("#icB tr").flatMap(tr => ["11", "12"].map(k => [`${tr.dataset.b}-${k}`, tr.querySelector(`[data-kp="${k}"]`).value.trim()]))),
       chair: $("icC").value.trim(), m1: $("icM1").value.trim(), m2: $("icM2").value.trim(), steps: $("icS").value.split("\n").map(s => s.trim()).filter(Boolean), store_name: { "11": $("icN11").value.trim(), "12": $("icN12").value.trim() } });
     closeDlg(); toast(L("✓ تم الحفظ", "✓ Saved")); route(true);
   };
@@ -221,14 +243,6 @@ function invView(m, r) {
 }
 
 /* ---------- Excel (منسق) ---------- */
-// مكتبة SheetJS مع التنسيق (xlsx-js-style) تُحمّل عند الحاجة فقط ولا تستبدل المكتبة الأساسية
-async function xlsxStyled() {
-  if (window.XLSXS) return window.XLSXS;
-  const prev = window.XLSX;
-  await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); }).catch(() => null);
-  window.XLSXS = window.XLSX && window.XLSX !== prev ? window.XLSX : null; window.XLSX = prev;
-  return window.XLSXS || prev;
-}
 const INV_HEAD = ["م\n#", "كود الصنف\nItem code", "اسم الصنف\nItem name", "رقم الباتش\nBatch no", "تاريخ الصلاحية\nExpiry date"];
 const INV_DOTS_D = "......... / ......... / .........";
 const INV_G = { dark: "1E5B3A", mid: "2E7D4F", light: "DCEFE2", faint: "EEF7F1", line: "9DBFA9", hair: "C9DDD0" };
@@ -237,26 +251,7 @@ async function invXlsx(r, result) {
   const X = await xlsxStyled();
   await invWriteBook(X, [invSheet(X, r, result)], `${result ? "Count_Result" : "Count_Sheet"}_${r.no}.xlsx`); Store.log("export", "inv", r.no, result ? "result xlsx" : "sheet xlsx");
 }
-// كتابة ملف Excel مع إعداد الصفحة: أفقي A4، هوامش 0.5 سم ورأس/تذييل 0.8 سم، توسيط أفقي، احتواء العرض في صفحة، تكرار العناوين، فواصل الصفحات
-async function invWriteBook(X, sheets, fname) {
-  const wb = X.utils.book_new(); wb.Workbook = { Views: sheets.map(() => ({ RTL: true })), Names: [] };
-  sheets.forEach((sh, i) => { X.utils.book_append_sheet(wb, sh.ws, sh.name); wb.Workbook.Names.push({ Name: "_xlnm.Print_Titles", Sheet: i, Ref: `'${sh.name.replace(/'/g, "''")}'!$${sh.titles[0] + 1}:$${sh.titles[1] + 1}` }); });
-  let data = X.write(wb, { type: "array", bookType: "xlsx" });
-  try {
-    const C = X.CFB, z = C.read(new Uint8Array(data), { type: "buffer" });
-    sheets.forEach((sh, i) => {
-      const e = C.find(z, `/xl/worksheets/sheet${i + 1}.xml`); if (!e) return;
-      let x = new TextDecoder().decode(e.content);
-      const pr = '<pageSetUpPr fitToPage="1"/>';
-      if (/<sheetPr\b[^>]*\/>/.test(x)) x = x.replace(/<sheetPr\b([^>]*)\/>/, `<sheetPr$1>${pr}</sheetPr>`); else if (/<sheetPr\b[^>]*>/.test(x)) x = x.replace(/<sheetPr\b([^>]*)>/, `<sheetPr$1>${pr}`); else x = x.replace(/(<worksheet\b[^>]*>)/, `$1<sheetPr>${pr}</sheetPr>`);
-      const brk = sh.breaks.length ? `<rowBreaks count="${sh.breaks.length}" manualBreakCount="${sh.breaks.length}">${sh.breaks.map(b => `<brk id="${b}" max="16383" man="1"/>`).join("")}</rowBreaks>` : "";
-      x = x.replace(/<pageMargins\b[^>]*\/>/, m => `<printOptions horizontalCentered="1"/>${m}<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${brk}`);
-      e.content = new TextEncoder().encode(x);
-    });
-    data = C.write(z, { fileType: "zip", type: "array", compression: true });
-  } catch (err) { console.warn("page setup skipped", err); }
-  download(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fname);
-}
+const invWriteBook = (X, sheets, fname) => xlsxBook(X, sheets, fname);
 function invSheet(X, r, result) {
   const cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), s = S();
   const head = [...INV_HEAD, ...us.map(u => `${u.name}\n${u.en || ""}`), ...(result ? ["الفعلي (أساسية)\nCounted", "الرصيد الدفتري\nBook", "الفرق\nVariance"] : []), "ملاحظات\nNotes"];
@@ -284,7 +279,7 @@ function invSheet(X, r, result) {
     const rs = Math.max(r.rows || 3, (cl.rows || []).length), start = aoa.length; n++;
     for (let i = 0; i < rs; i++) {
       const x = (cl.rows || [])[i] || {};
-      aoa.push([i === 0 ? n : "", i === 0 ? String(cl.item) : "", i === 0 ? cl.name : i === 1 ? invUnitLine(cl) : "", x.batch || "", x.exp || "", ...us.map(u => x.q && x.q[u.code] != null && x.q[u.code] !== "" ? num(x.q[u.code]) : ""),
+      aoa.push([i === 0 ? n : "", i === 0 ? String(cl.item) : "", i === 0 ? cl.name : i === 1 ? invUnitLine(cl, cfg) : "", x.batch || "", x.exp || "", ...us.map(u => x.q && x.q[u.code] != null && x.q[u.code] !== "" ? num(x.q[u.code]) : ""),
         ...(result ? (i === 0 ? [cl.counted == null ? "" : cl.counted, cl.sys == null ? "—" : num(cl.sys), cl.diff == null ? "" : cl.diff] : ["", "", ""]) : []), x.note || ""]);
     }
     blocks.push([start, aoa.length - 1, n]);
@@ -333,6 +328,9 @@ function invSheet(X, r, result) {
   const units = [[0, H], ...blocks.map(([a, b]) => [a, b]), [xs, xs + (cfg.extra || 0)], [sg - 1, sg + 2]];
   let used = 0;
   units.forEach(([a, b], k) => { let h = 0; for (let R = a; R <= b; R++) h += hOf(R); if (k && used + h > pageH) { breaks.push(a); used = titleH; } used += h; });
+  // تمييز عمود وحدة الجرد الافتراضية لكل صنف
+  blocks.forEach(([a, b], k) => { const cu = invCU(calc[k], cfg); if (!cu) return; const C = INV_HEAD.length + us.findIndex(u => String(u.code) === String(cu.code)); if (C < INV_HEAD.length) return;
+    for (let R = a; R <= b; R++) { const ad = X.utils.encode_cell({ r: R, c: C }); ws[ad] = ws[ad] || { t: "s", v: "" }; ws[ad].s = { ...(ws[ad].s || {}), fill: { fgColor: { rgb: "FFF2B8" } }, border: { top: bd(), bottom: bd(), left: bd("medium", "C9A227"), right: bd("medium", "C9A227") }, font: { name: F, sz: 11, bold: true } }; } });
   return { ws, name: `${br}-${r.store} ${invBrName(br)}`.replace(/[\\/?*\[\]:]/g, "").slice(0, 31), titles: [H - 1, H], breaks };
 }
 
@@ -392,7 +390,8 @@ async function invImport(file, target) {
 }
 
 /* ---------- PDF / طباعة: صفحة A4 لكل مجموعة أصناف مع التوقيعات أسفل كل صفحة ---------- */
-function invPages(r, result) {
+function invPages(r, result) { return withDoc(() => invPages0(r, result)); }
+function invPages0(r, result) {
   const cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), sn = invStoreName(r.store, cfg, r.branch), brT = invBrTitle(r);
   // تقسيم الصفحات حسب عدد الأسطر الذي يسعه A4 (عرضي أو طولي) حتى لا يصغر الجدول
   const land = us.length + (result ? 3 : 0) > 8, budget = land ? 24 : 40, cap = cfg.per_page || 16, pages = [];
@@ -410,8 +409,8 @@ function invPages(r, result) {
       const rs = Math.max(r.rows || 3, (cl.rows || []).length); n++; const alt = n % 2 === 0 ? " alt" : "";
       for (let i = 0; i < rs; i++) {
         const x = (cl.rows || [])[i] || {};
-        body += `<tr class="${i === rs - 1 ? "end" : ""}${alt}">${i === 0 ? `<td rowspan="${rs}" class="c"><b>${n}</b></td><td rowspan="${rs}" class="cd"><b>${esc(cl.item)}</b></td><td rowspan="${rs}" class="nm">${esc(cl.name)}<div class="u">${esc(invUnitLine(cl))}</div></td>` : ""}
-          <td class="cd">${esc(x.batch || "")}</td><td class="c">${esc(x.exp || "")}</td>${us.map(u => `<td class="q">${x.q && x.q[u.code] != null && x.q[u.code] !== "" ? invQ(x.q[u.code]) : ""}</td>`).join("")}
+        body += `<tr class="${i === rs - 1 ? "end" : ""}${alt}">${i === 0 ? `<td rowspan="${rs}" class="c"><b>${n}</b></td><td rowspan="${rs}" class="cd"><b>${esc(cl.item)}</b></td><td rowspan="${rs}" class="nm">${esc(cl.name)}<div class="u">${esc(invUnitLine(cl, cfg))}</div></td>` : ""}
+          <td class="cd">${esc(x.batch || "")}</td><td class="c">${esc(x.exp || "")}</td>${us.map(u => `<td class="q${invCU(cl, cfg) && String(invCU(cl, cfg).code) === String(u.code) ? " cu" : ""}">${x.q && x.q[u.code] != null && x.q[u.code] !== "" ? invQ(x.q[u.code]) : ""}</td>`).join("")}
           ${result ? (i === 0 ? `<td rowspan="${rs}" class="q"><b>${cl.counted == null ? "—" : fmt(cl.counted, 2)}</b></td><td rowspan="${rs}" class="q">${cl.sys == null ? "—" : fmt(cl.sys, 2)}</td><td rowspan="${rs}" class="q ${cl.diff < -0.0005 ? "neg" : cl.diff > 0.0005 ? "pos" : ""}">${cl.diff == null ? "—" : fmt(cl.diff, 2)}</td>` : "") : ""}<td class="nt">${esc(x.note || "")}</td></tr>`;
       }
     });
@@ -528,7 +527,7 @@ async function invVarXlsx(V) {
   }
   ws["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 10 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 24 }]; ws["!rows"] = []; ws["!rows"][H] = { hpt: 32 };
   const wb = X.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; X.utils.book_append_sheet(wb, ws, "انحرافات الجرد");
-  X.writeFile(wb, `انحرافات_الجرد_${V.fy}.xlsx`); Store.log("export", "inv", "var-" + V.fy, "xlsx");
+  X.writeFile(wb, `انحرافات_الجرد_${V.fy}.xlsx`, { bookSST: true }); Store.log("export", "inv", "var-" + V.fy, "xlsx");
 }
 function invVarPdf(V) {
   let last = null;

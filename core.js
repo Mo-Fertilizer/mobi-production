@@ -63,7 +63,7 @@ const typName = t => L(...(TYP[t] || [t, t]));
 /* =====================================================================
    التخزين: سحابي (Supabase) أو محلي (هذا المتصفح)
    ===================================================================== */
-const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices", "signatures", "branches", "breq", "comm", "plist", "inv"];
+const TABLES = ["settings", "products", "formulas", "materials", "orders", "moves", "requests", "addcodes", "reviews", "plans", "erp_bal", "sync", "purchase", "prices", "signatures", "branches", "breq", "comm", "plist", "inv", "brep"];
 const DB = { t: {}, users: [], ready: false };
 TABLES.forEach(t => DB.t[t] = new Map());
 const LKEY = "pf-db-v1";
@@ -93,13 +93,16 @@ const Store = {
   async load() {
     if (!CLOUD) { await Local.load(); DB.ready = true; return; }
     TABLES.forEach(t => DB.t[t] = new Map());
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await sb.from("pf_records").select("tbl,id,data").neq("tbl", "audit").order("tbl").order("id").range(from, from + 999);
-      if (error) throw error;
-      data.forEach(r => { if (DB.t[r.tbl]) DB.t[r.tbl].set(r.id, r.data); });
-      if (data.length < 1000) break;
-    }
-    const { data: us, error: ue } = await sb.from("pf_users").select("*").order("created_at");
+    // أول صفحة مع العدد الكلي ثم باقي الصفحات بالتوازي (أسرع كثيراً من التحميل صفحة بعد صفحة)
+    const page = (from, cnt) => sb.from("pf_records").select("tbl,id,data", cnt ? { count: "exact" } : undefined).neq("tbl", "audit").order("tbl").order("id").range(from, from + 999);
+    const usersQ = sb.from("pf_users").select("*").order("created_at");
+    const first = await page(0, true); if (first.error) throw first.error;
+    const total = first.count ?? first.data.length, rest = [];
+    for (let from = 1000; from < total; from += 1000) rest.push(from);
+    const pages = [first];
+    for (let i = 0; i < rest.length; i += 6) { const got = await Promise.all(rest.slice(i, i + 6).map(f => page(f))); for (const g of got) { if (g.error) throw g.error; pages.push(g); } }
+    pages.forEach(pg => pg.data.forEach(r => { if (DB.t[r.tbl]) DB.t[r.tbl].set(r.id, r.data); }));
+    const { data: us, error: ue } = await usersQ;
     if (ue) throw ue;
     DB.users = us || [];
     DB.ready = true;
@@ -236,9 +239,9 @@ const PERM_TREE = () => [
   [L("الشاشات", "Screens"), [["v.home", L("لوحة المتابعة", "Dashboard")], ["v.prod", L("الإنتاج", "Production")], ["v.fg", L("المنتج التام (11)", "Finished goods (11)")], ["v.raw", L("الخامات (12)", "Raw materials (12)")], ["v.codes", L("الأكواد الإضافية", "Additional codes")], ["v.archive", L("الأرشيف", "Archive")], ["v.plan", L("خطة العمل الأسبوعية", "Work plan")], ["v.cost", L("التكاليف وأسعار الخامات", "Costs & prices")], ["v.reports", L("مركز التقارير", "Reports")], ["v.log", L("سجل التعديلات", "Change log")]]],
   [L("أوامر الإنتاج", "Production orders"), [["o.new", L("إنشاء / تعديل أمر", "Create / edit order")], ["o.approve", L("اعتماد الأمر", "Approve")], ["o.issue", L("صرف الخامات", "Issue materials")], ["o.produce", L("بدء وإنهاء التشغيل", "Start / finish run")], ["o.post", L("ترحيل للمتكامل", "Post to ERP")], ["o.cancel", L("إلغاء أمر", "Cancel order")], ["o.delete", L("حذف أمر", "Delete order")]]],
   [L("البيانات الأساسية", "Master data"), [["m.edit", L("تعديل المنتجات والفورمات والخامات (بطلب اعتماد)", "Edit master data (needs approval)")], ["m.direct", L("التعديل المباشر بدون اعتماد", "Edit directly without approval")], ["s.move", L("حركات المخزون والأرصدة", "Stock movements")], ["p.edit", L("إعداد وتعديل خطة العمل", "Edit work plan")], ["s.min", L("تحديد الحد الأدنى للطلب", "Set reorder levels")], ["s.purchase", L("إنشاء ومتابعة طلبات الشراء", "Create purchase requests")], ["s.price", L("تحديث أسعار الخامات", "Update prices")]]],
-  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.plist", L("شاشة قائمة الأسعار", "Price list screen")], ["b.items", L("الاطلاع على الأصناف المتاحة للطلب", "View available items")], ["b.frecv", L("استلام المصنع لطلبات الفروع", "Factory receipt of branch requests")], ["b.sm", L("اعتماد مدير المبيعات لطلبات الفروع", "Sales manager approval")], ["b.ship", L("شحن طلبات الفروع", "Ship branch requests")], ["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
+  [L("طلبات الفروع (التحويلات)", "Branch requests"), [["v.plist", L("شاشة قائمة الأسعار", "Price list screen")], ["b.items", L("الاطلاع على الأصناف المتاحة للطلب", "View available items")], ["b.frecv", L("استلام المصنع لطلبات الفروع", "Factory receipt of branch requests")], ["b.sm", L("اعتماد مدير المبيعات لطلبات الفروع", "Sales manager approval")], ["b.ship", L("شحن طلبات الفروع", "Ship branch requests")], ["v.branch", L("شاشة طلبات الفروع", "Branch requests screen")], ["b.request", L("إنشاء وإرسال طلب لفرعه", "Create & send for own branch")], ["b.mrep", L("تسجيل وإرسال التقرير الشهري لمندوبي فرعه", "Enter & send own branch monthly reps report")], ["b.all", L("رؤية طلبات كل الفروع (الإدارة)", "See all branches (management)")], ["b.manage", L("اعتماد ورفض وشحن الطلبات وإعداد الفروع", "Approve / reject / ship & set up branches")], ["s.plist", L("إعداد ونشر قائمة الأسعار", "Edit & publish the price list")], ["b.only", L("مستخدم فرع فقط: لا يصل لأي بيانات أخرى للمصنع", "Branch-only user: no access to other factory data")]]],
   ...(() => { const br = branchesSorted(); return br.length ? [[L("الفروع المسئول عنها", "Branches in charge"), br.map(b => ["br:" + b.code, `${b.code} • ${b.name}`])]] : []; })(),
-  [L("العمولة والمبيعات", "Commission & sales"), [["v.comm", L("شاشة العمولة والمبيعات", "Commission screen")], ["c.edit", L("إعداد العمولة (المحاسب)", "Prepare commission (accountant)")], ["c.review", L("مراجعة العمولة", "Review commission")], ["c.approve", L("اعتماد المدير العام للعمولة", "GM approval of commission")]]],
+  [L("العمولة والمبيعات", "Commission & sales"), [["v.comm", L("شاشة العمولة والمبيعات", "Commission screen")], ["c.edit", L("إعداد العمولة (المحاسب)", "Prepare commission (accountant)")], ["c.review", L("مراجعة العمولة", "Review commission")], ["c.approve", L("اعتماد الرئيس التنفيذي للعمولة", "CEO approval of commission")]]],
   [L("الجرد", "Stock count"), [["i.count", L("إنشاء قوائم الجرد واستيراد النتائج", "Create count lists & import results")], ["i.approve", L("اعتماد محضر الجرد", "Approve count minutes")]]],
   [L("أخرى", "Other"), [["x.export", L("تصدير Excel و PDF والطباعة", "Export Excel / PDF / print")], ["x.whatsapp", L("الإرسال واتساب", "Send via WhatsApp")]]]
 ];
@@ -357,13 +360,18 @@ function startRealtime() {
     .on("postgres_changes", { event: "*", schema: "public", table: "pf_records" }, p => {
       const r = p.new && p.new.tbl ? p.new : p.old;
       if (!r || !DB.t[r.tbl]) return;
-      if (p.eventType === "DELETE") DB.t[r.tbl].delete(p.old.id);
-      else DB.t[r.tbl].set(p.new.id, p.new.data);
+      if (p.eventType === "DELETE") { if (!DB.t[r.tbl].has(p.old.id)) return; DB.t[r.tbl].delete(p.old.id); }
+      else { const cur = DB.t[r.tbl].get(p.new.id); if (cur && JSON.stringify(cur) === JSON.stringify(p.new.data)) return; DB.t[r.tbl].set(p.new.id, p.new.data); } // تجاهل صدى ما حفظه المستخدم نفسه
       liveRefresh();
     })
     .on("postgres_changes", { event: "*", schema: "public", table: "pf_users" }, async () => { const { data } = await sb.from("pf_users").select("*"); if (data) DB.users = data; liveRefresh(); })
-    .subscribe(st => setSync(st === "SUBSCRIBED"));
+    .subscribe(st => { RT_OK = st === "SUBSCRIBED"; setSync(RT_OK); });
 }
+let RT_OK = false;
+// عند ترك الحقل أو إغلاق النافذة تُعرض التحديثات المعلّقة تلقائياً بدل بقاء التنبيه
+function applyStale() { const s = $("sync"); if (s && s.dataset.stale && VIEW_LIVE && !$("dlg").open && !$("dlg2").open && document.activeElement?.tagName !== "INPUT") route(true); }
+document.addEventListener("focusout", () => setTimeout(applyStale, 300));
+document.addEventListener("close", () => setTimeout(applyStale, 300), true);
 function liveRefresh() {
   clearTimeout(liveTimer);
   liveTimer = setTimeout(() => {
@@ -389,9 +397,9 @@ const VIEWS = () => [
   { id: "raw", ic: "🧪", t: L("الخامات • مخزن 12", "Raw materials • 12"), p: "v.raw", subs: [["list", L("الخامات ومواد التعبئة", "Materials")], ["stock", L("رصيد المخزن", "Stock")], ["reorder", L("حد الطلب والمطلوب", "Reorder levels")], ["purchase", L("طلبات الشراء", "Purchase requests")], ["prices", L("أسعار الخامات", "Prices")], ["moves", L("حركات المخزن", "Movements")], ["rep", L("تقارير", "Reports")]] },
   { id: "codes", ic: "🏷️", t: L("الأكواد الإضافية", "Additional codes"), p: "v.codes", subs: [["list", L("قائمة الأكواد", "Codes list")], ["scheme", L("نظام الترقيم المقترح", "Proposed numbering")], ["review", L("مراجعة البيانات", "Data review")]] },
   { id: "plist", ic: "💲", t: L("قائمة الأسعار", "Price list"), p: "v.plist", subs: [["list", L("قائمة الأسعار", "Price list")], ["settings", L("⚙️ إعدادات القائمة والتوقيعات", "⚙️ List settings & signatures"), () => isAdmin() || can("s.plist") || can("b.manage")]] },
-  { id: "comm", ic: "💰", t: L("العمولة والمبيعات", "Commission & sales"), p: "v.comm", subs: [["calc", L("احتساب العمولة", "Calculate")], ["list", L("سجل العمولات", "Commission records")], ["sales", L("تقرير المبيعات والتحصيلات", "Sales & collections")], ["setup", L("النسب والمستفيدون", "Rates & beneficiaries"), () => can("c.edit")]] },
+  { id: "comm", ic: "💰", t: L("العمولة والمبيعات", "Commission & sales"), p: "v.comm", subs: [["calc", L("احتساب العمولة", "Calculate")], ["list", L("سجل العمولات", "Commission records")], ["sales", L("تقرير المبيعات والتحصيلات", "Sales & collections")], ["mrep", L("تقارير الفروع الشهرية", "Branch monthly reports")], ["setup", L("النسب والمستفيدون", "Rates & beneficiaries"), () => can("c.edit")]] },
   { id: "reports", ic: "📊", t: L("مركز التقارير", "Reports"), p: "v.reports", subs: [["center", L("التقارير", "Reports")], ["inv", L("📋 قوائم وإعدادات الجرد", "📋 Stock count lists & settings")]] },
-  { id: "branch", ic: "🏬", t: L("طلبات الفروع", "Branch requests"), p: "v.branch", subs: [["list", L("الطلبات", "Requests")], ["new", L("➕ طلب تحويل جديد", "➕ New transfer request"), () => can("b.request") || can("b.manage")], ["items", L("الأصناف المتاحة", "Available items"), () => can("b.items") || can("b.manage")], ["rep", L("التقارير", "Reports")]] },
+  { id: "branch", ic: "🏬", t: L("طلبات الفروع", "Branch requests"), p: "v.branch", subs: [["list", L("الطلبات", "Requests")], ["new", L("➕ طلب تحويل جديد", "➕ New transfer request"), () => can("b.request") || can("b.manage")], ["items", L("الأصناف المتاحة", "Available items"), () => can("b.items") || can("b.manage")], ["rep", L("التقارير", "Reports")], ["mrep", L("📋 التقرير الشهري للمندوبين", "📋 Reps monthly report"), () => can("b.mrep") || can("b.request") || canMrepAll()]] },
   { id: "work", ic: "🗓️", t: L("خطة العمل", "Work plan"), p: "v.plan", subs: [["week", L("الجدول الأسبوعي", "Weekly schedule")], ["today", L("خطة اليوم ومهامي", "Today & my items")], ["rep", L("تقارير الخطة", "Plan reports")]] },
   { id: "archive", ic: "🗂️", t: L("أرشيف التنفيذ", "Archive"), p: "v.archive" },
   { id: "admin", ic: "🛡️", t: L("الإدارة", "Admin"), p: "_admin", subs: [["approvals", L("طلبات الاعتماد", "Approvals")], ["users", L("المستخدمون والصلاحيات", "Users & permissions")], ["branches", L("🏬 الفروع ومستخدموها", "🏬 Branches & users")], ["settings", L("الإعدادات", "Settings")], ["log", L("سجل التعديلات", "Change log")]] }
@@ -457,9 +465,16 @@ function route(keepScroll) {
   try { m.innerHTML = ""; fn ? fn(m, s) : (m.innerHTML = `<div class="card empty">…</div>`); }
   catch (e) { console.error(e); m.innerHTML = `<div class="card sum bad">${esc(e.message)}</div>`; }
   if (keepScroll) window.scrollTo(0, y);
-  const st = $("sync"); if (st.dataset.stale) setSync(true);
+  const st = $("sync"); if (st.dataset.stale) setSync(CLOUD ? RT_OK : true);
 }
-window.addEventListener("hashchange", () => route());
+window.addEventListener("hashchange", () => { if (NEW_VER && !$("dlg").open && !$("dlg2").open) { location.reload(); return; } route(); });
+// اكتشاف إصدار جديد من الموقع بعد رفع التحديث: يُحمّل تلقائياً عند الانتقال لشاشة أخرى بدون الحاجة إلى Ctrl+F5
+let NEW_VER = false;
+const APP_V = +((document.querySelector('script[src*="core.js"]') || {}).src || "").replace(/.*[?&]v=(\d+).*/, "$1") || 0;
+async function verCheck() {
+  if (NEW_VER || !APP_V || location.protocol === "file:") return;
+  try { const t = await (await fetch("index.html?_=" + Date.now(), { cache: "no-store" })).text(); const v = +(t.match(/core\.js\?v=(\d+)/) || [])[1] || 0; if (v > APP_V) { NEW_VER = true; toast(L("تم رفع إصدار جديد من الموقع — سيُحمّل تلقائياً عند الانتقال لشاشة أخرى", "A new version was uploaded — it loads when you open another screen"), 6000); } } catch (e) {}
+}
 
 /* =====================================================================
    الجداول والتصدير
@@ -481,22 +496,73 @@ function mountTable(el, cols, rows, o = {}) {
   el.innerHTML = tableHtml(cols, rows, o);
   if (o.click) $$("tbody tr[data-i]", el).forEach(tr => tr.onclick = e => { if (e.target.closest("button,input,select,a")) return; o.click(rows[+tr.dataset.i], e); });
 }
-function exportXlsx(name, cols, rows, title) {
+// مكتبة SheetJS مع التنسيق (xlsx-js-style) تُحمّل عند الحاجة فقط ولا تستبدل المكتبة الأساسية
+async function xlsxStyled() {
+  if (window.XLSXS) return window.XLSXS;
+  const prev = window.XLSX;
+  await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); }).catch(() => null);
+  window.XLSXS = window.XLSX && window.XLSX !== prev ? window.XLSX : null; window.XLSX = prev;
+  return window.XLSXS || prev;
+}
+// كتابة ملف Excel مع إعداد الصفحة (A4، احتواء العرض، توسيط، تكرار العناوين، فواصل صفحات)
+async function xlsxBook(X, sheets, fname) {
+  const wb = X.utils.book_new(); wb.Workbook = { Views: sheets.map(sh => ({ RTL: sh.rtl !== false })), Names: [] };
+  sheets.forEach((sh, i) => { X.utils.book_append_sheet(wb, sh.ws, sh.name); if (sh.titles) wb.Workbook.Names.push({ Name: "_xlnm.Print_Titles", Sheet: i, Ref: `'${sh.name.replace(/'/g, "''")}'!$${sh.titles[0] + 1}:$${sh.titles[1] + 1}` }); });
+  let data = X.write(wb, { type: "array", bookType: "xlsx", bookSST: true });
+  try {
+    const C = X.CFB, z = C.read(new Uint8Array(data), { type: "buffer" });
+    sheets.forEach((sh, i) => {
+      const e = C.find(z, `/xl/worksheets/sheet${i + 1}.xml`); if (!e) return;
+      let x = new TextDecoder().decode(e.content);
+      const pr = '<pageSetUpPr fitToPage="1"/>';
+      if (/<sheetPr\b[^>]*\/>/.test(x)) x = x.replace(/<sheetPr\b([^>]*)\/>/, `<sheetPr$1>${pr}</sheetPr>`); else if (/<sheetPr\b[^>]*>/.test(x)) x = x.replace(/<sheetPr\b([^>]*)>/, `<sheetPr$1>${pr}`); else x = x.replace(/(<worksheet\b[^>]*>)/, `$1<sheetPr>${pr}</sheetPr>`);
+      const bk = sh.breaks || [];
+      const brk = bk.length ? `<rowBreaks count="${bk.length}" manualBreakCount="${bk.length}">${bk.map(b => `<brk id="${b}" max="16383" man="1"/>`).join("")}</rowBreaks>` : "";
+      x = x.replace(/<pageMargins\b[^>]*\/>/, m => `<printOptions horizontalCentered="1"/>${m}<pageSetup paperSize="9" orientation="${sh.portrait ? "portrait" : "landscape"}" fitToWidth="1" fitToHeight="0"/>${brk}`);
+      e.content = new TextEncoder().encode(x);
+    });
+    data = C.write(z, { fileType: "zip", type: "array", compression: true });
+  } catch (err) { console.warn("page setup skipped", err); }
+  download(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fname);
+}
+// ألوان ملفات Excel المصدرة (أخضر)
+const XG = { head: "76933C", band: "EBF1DE", line: "C4D79B", title: "4F6228" };
+// تجميع الصفوف: o.group(r) مفتاح المجموعة، o.once أعمدة تظهر في أول صف من المجموعة فقط، وتلوين متبادل لكل مجموعة
+function groupRows(rows, o = {}) {
+  let last = null, band = 1;
+  return rows.map((r, i) => { const k = o.group ? o.group(r) : i; const first = k !== last; if (first) { band = 1 - band; last = k; } return { r, first, band }; });
+}
+async function exportXlsx(name, cols, rows, title, o = {}) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
   const prev = DOCMODE; DOCMODE = docLang();
-  let aoa;
+  let aoa, T = 0, G = groupRows(rows, o), once = new Set(o.once || []), totRow = -1;
   try {
     const head = cols.map(c => BI(c.t));
-    const data = rows.map(r => cols.map(c => { const v = c.x ? c.x(r) : r[c.k]; return c.n ? round(v, c.d ?? 3) : (v ?? ""); }));
-    aoa = title ? [[BI(title)], [`${L(S().company, S().company_en)} • ${today()}`], [], head, ...data] : [head, ...data];
-    if (cols.some(c => c.sum)) aoa.push(cols.map((c, i) => i === 0 ? L("الإجمالي", "Total") : c.sum ? round(rows.reduce((a, r) => a + num(r[c.k]), 0), 3) : ""));
+    const data = G.map(({ r, first }) => cols.map(c => { if (!first && once.has(c.k)) return ""; const v = c.x ? c.x(r) : r[c.k]; return c.n ? round(v, c.d ?? 3) : (v ?? ""); }));
+    aoa = title ? [[BI(title)], [`${L(S().company, S().company_en)} • ${today()}`], ...(o.sub ? [[o.sub]] : []), []] : [];
+    T = aoa.length; aoa.push(head, ...data);
+    if (cols.some(c => c.sum)) { totRow = aoa.length; aoa.push(cols.map((c, i) => i === 0 ? BI(L("الإجمالي", "Total")) : c.sum ? round(rows.reduce((a, r) => a + num(r[c.k]), 0), c.d ?? 3) : "")); }
   } finally { DOCMODE = prev; }
   aoa = aoa.map(r => r.map(v => typeof v === "string" ? v.replace(/[\u2066-\u2069]/g, "") : v));
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!cols"] = cols.map(c => ({ wch: Math.max(10, Math.min(48, String(c.t).length + 4, c.w || 14)) }));
-  const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: docLang() === "en" ? false : LANG !== "en" }] };
-  XLSX.utils.book_append_sheet(wb, ws, "Data");
-  XLSX.writeFile(wb, `${name}_${today()}.xlsx`);
+  const X = await xlsxStyled();
+  const ws = X.utils.aoa_to_sheet(aoa);
+  const bd = { style: "thin", color: { rgb: XG.line } }, B = { top: bd, bottom: bd, left: bd, right: bd };
+  const nf = d => d ? "#,##0." + "0".repeat(d) : "#,##0";
+  for (let R = 0; R < aoa.length; R++) for (let c = 0; c < cols.length; c++) {
+    const a = X.utils.encode_cell({ r: R, c }); let cell = ws[a];
+    if (R < T) { if (cell) cell.s = { font: { bold: R === 0, sz: R === 0 ? 14 : 11, color: { rgb: R === 0 ? XG.title : "333333" } } }; continue; }
+    if (!cell) cell = ws[a] = { t: "s", v: "" };
+    const col = cols[c];
+    if (R === T) { cell.s = { font: { bold: true, color: { rgb: "FFFFFF" } }, fill: { fgColor: { rgb: XG.head } }, alignment: { horizontal: "center", vertical: "center", wrapText: true }, border: B }; continue; }
+    const g = G[R - T - 1], tot = R === totRow;
+    cell.s = { border: B, alignment: { vertical: "center", horizontal: col.n ? "right" : undefined }, font: { bold: tot || (g && g.first && once.has(col.k)) }, ...(tot ? { fill: { fgColor: { rgb: XG.band } } } : g && g.band ? { fill: { fgColor: { rgb: XG.band } } } : {}) };
+    if (col.n && cell.t === "n") cell.z = nf(col.d ?? 2);
+  }
+  if (title) ws["!merges"] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(0, cols.length - 1) } }, { s: { r: 1, c: 0 }, e: { r: 1, c: Math.max(0, cols.length - 1) } }];
+  ws["!cols"] = cols.map((c, i) => { const len = Math.max(String(BI(c.t)).length * 0.8, ...aoa.slice(T + 1, T + 200).map(r => String(r[i] ?? "").length)); return { wch: Math.max(8, Math.min(c.w || 46, Math.ceil(len) + 2)) }; });
+  ws["!rows"] = aoa.map((r, i) => i === T ? { hpt: 32 } : null);
+  ws["!freeze"] = { xSplit: 0, ySplit: T + 1 };
+  await xlsxBook(X, [{ ws, name: "Data", titles: [T, T], portrait: cols.length <= 6, rtl: docLang() === "en" ? false : LANG !== "en" }], `${name}_${today()}.xlsx`);
   Store.log("export", "", name, "Excel");
 }
 // مستند للطباعة / PDF
@@ -587,9 +653,9 @@ function exportBar(id) {
 }
 function wireExport(root, id, getter) {
   $$(`[data-ex][data-id="${id}"]`, root).forEach(b => b.onclick = async () => {
-    const g = getter(); const html = withDoc(() => docHtml(g.title, `${g.sub ? `<div style="font-size:12px;margin-bottom:6px;color:#56707f">${esc(g.sub)}</div>` : ""}<table><thead><tr>${g.cols.map(c => `<th>${esc(BI(c.t))}</th>`).join("")}</tr></thead><tbody>${g.rows.map(r => `<tr>${g.cols.map(c => `<td style="${c.n ? "text-align:end;direction:ltr" : ""}">${c.n ? fmt(r[c.k], c.d ?? 2) : esc(c.x ? c.x(r) : r[c.k])}</td>`).join("")}</tr>`).join("")}${g.cols.some(c => c.sum) ? `<tr>${g.cols.map((c, i) => `<td style="font-weight:800;${c.n ? "text-align:end;direction:ltr" : ""}">${i === 0 ? L("الإجمالي", "Total") : c.sum ? fmt(g.rows.reduce((a, r) => a + num(r[c.k]), 0), c.d ?? 2) : ""}</td>`).join("")}</tr>` : ""}</tbody></table>`));
+    const g = getter(); const html = withDoc(() => docHtml(g.title, `<div class="doc-x">${g.sub ? `<div style="font-size:12px;margin-bottom:6px;color:#56707f">${esc(g.sub)}</div>` : ""}<table><thead><tr>${g.cols.map(c => `<th>${esc(BI(c.t))}</th>`).join("")}</tr></thead><tbody>${groupRows(g.rows, g).map(({ r, first, band }) => `<tr class="${band ? "bnd" : ""}${first && g.group ? " g1" : ""}">${g.cols.map(c => `<td style="${c.n ? "text-align:end;direction:ltr" : ""}">${!first && (g.once || []).includes(c.k) ? "" : c.n ? fmt(r[c.k], c.d ?? 2) : esc(c.x ? c.x(r) : r[c.k])}</td>`).join("")}</tr>`).join("")}${g.cols.some(c => c.sum) ? `<tr>${g.cols.map((c, i) => `<td style="font-weight:800;${c.n ? "text-align:end;direction:ltr" : ""}">${i === 0 ? BI(L("الإجمالي", "Total")) : c.sum ? fmt(g.rows.reduce((a, r) => a + num(r[c.k]), 0), c.d ?? 2) : ""}</td>`).join("")}</tr>` : ""}</tbody></table></div>`));
     const ls = g.cols.length > 7;
-    if (b.dataset.ex === "xlsx") exportXlsx(g.file, g.cols, g.rows, g.title);
+    if (b.dataset.ex === "xlsx") exportXlsx(g.file, g.cols, g.rows, g.title, { group: g.group, once: g.once, sub: g.sub });
     else if (b.dataset.ex === "pdf") savePdf(html, g.file, ls);
     else if (b.dataset.ex === "print") printDoc(html);
     else sendWhatsApp(html, g.file, BI(g.title) + (g.sub ? "\n" + g.sub : ""), "", ls);
@@ -878,7 +944,14 @@ function wireShell() {
   $("lgLang").onclick = () => setLang(LANG === "en" ? "ar" : "en");
   $("bLang").onclick = () => setLang(LANG === "en" ? "ar" : "en");
   $("bOut").onclick = logout;
-  $("bRefresh").onclick = async () => { toast(L("جارِ التحديث…", "Reloading…")); await Store.load(); route(true); setSync(true); toast(L("✓ تم التحديث", "✓ Updated")); };
+  $("sync").style.cursor = "pointer"; $("sync").onclick = () => { if ($("sync").dataset.stale) { route(true); setSync(CLOUD ? RT_OK : true); } };
+  verCheck(); setInterval(verCheck, 10 * 60 * 1000);
+  // البيانات تصل لحظياً؛ زر التحديث يعيد العرض فوراً، ويعيد التحميل الكامل فقط إذا انقطع الاتصال اللحظي أو مع Shift
+  $("bRefresh").onclick = async e => {
+    if (CLOUD && (!RT_OK || e.shiftKey)) { toast(L("جارِ التحديث…", "Reloading…")); await Store.load(); if (!RT_OK && rtChan) { try { sb.removeChannel(rtChan); } catch (x) {} rtChan = null; startRealtime(); } }
+    else if (!CLOUD) await Local.load();
+    route(true); setSync(CLOUD ? RT_OK : true); toast(L("✓ تم التحديث", "✓ Updated"));
+  };
   $("bTheme").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; try { localStorage.setItem("pf-theme", t); } catch (e) {} };
   $("bFx").onclick = () => { const off = document.body.classList.toggle("fx-off"); try { localStorage.setItem("pf-fx", off ? "off" : "on"); } catch (e) {} toast(off ? L("تم إيقاف الحركة", "Animation off") : L("🌳 الأشجار تتمايل من جديد", "🌳 Animation on")); };
   try { if (localStorage.getItem("pf-fx") === "off") document.body.classList.add("fx-off"); } catch (e) {}
@@ -975,6 +1048,48 @@ const sigOf = email => { const r = email ? Store.get("signatures", String(email)
 function sigCell(title, name, email) {
   const img = sigOf(email || emailByName(name));
   return `<div>${esc(title)}<br><span class="sg-nm">${esc(name || "")}</span>${img ? `<img class="sg-img" src="${img}" alt="">` : ""}</div>`;
+}
+/* ---------- اعتمادات النماذج المصدرة (العمولة وقائمة الأسعار): إعداد المحاسب • المراجعة • الرئيس التنفيذي ----------
+   السجل settings/approvals: الأسماء وصور التوقيع وإظهار كل مربع لكل نموذج */
+const APV_ROLES = () => [["acct", L("إعداد المحاسب", "Prepared by accountant")], ["rev", L("المراجعة", "Reviewed by")], ["ceo", L("الرئيس التنفيذي", "Chief executive officer")]];
+const APV_DOCS = () => [["comm", L("العمولة", "Commission")], ["plist", L("قائمة الأسعار", "Price list")]];
+function apvCfg() {
+  const c = JSON.parse(JSON.stringify(Store.get("settings", "approvals") || {})), pl = (DB.t.plist && Store.get("plist", "cfg")) || {};
+  c.roles = c.roles || {}; c.docs = c.docs || {};
+  APV_ROLES().forEach(([k]) => { c.roles[k] = { name: "", sig: "", show_sig: true, ...(c.roles[k] || {}) }; });
+  if (!Store.get("settings", "approvals")) { c.roles.ceo.name = pl.ceo_name || S().ceo_name || ""; c.roles.ceo.sig = pl.ceo_sig || ""; c.roles.ceo.show_sig = !!pl.show_sig; }
+  APV_DOCS().forEach(([d]) => { c.docs[d] = { acct: true, rev: true, ceo: true, ...(c.docs[d] || {}) }; });
+  return c;
+}
+const canApv = () => isAdmin() || can("c.edit") || can("c.approve") || can("s.plist") || can("b.manage");
+// people: { acct: {name, email}, ... } أسماء من سير العمل (تُستخدم إن لم يُكتب اسم في الإعدادات)
+function apvBoxes(doc, people = {}) {
+  const c = apvCfg(), on = APV_ROLES().filter(([k]) => c.docs[doc] && c.docs[doc][k] !== false);
+  if (!on.length) return "";
+  return `<div class="apv apv-${on.length}">${on.map(([k, t]) => { const r = c.roles[k], p = people[k] || {}, nm = r.name || p.name || "", img = r.show_sig ? (r.sig || (nm ? sigOf(p.email || emailByName(nm)) : "")) : "";
+    return `<div class="apv-b"><div class="apv-t">${esc(BI(t))}</div><div class="apv-l"><span>${esc(BI(L("الاسم", "Name")))}:</span><b>${esc(nm)}</b></div><div class="apv-s"><span>${esc(BI(L("التوقيع", "Signature")))}:</span><i>${img ? `<img src="${img}" alt="">` : ""}</i></div></div>`; }).join("")}</div>`;
+}
+async function apvDlg(after) {
+  const c = apvCfg();
+  const draw = () => {
+    const B = openDlg("✍️ " + L("اعتمادات النماذج المصدرة", "Approval boxes on exported forms"), `
+      <p class="note">${L("الأسماء تظهر في مربعات الاعتماد بالعمولة وقائمة الأسعار. إن تُرك الاسم فارغاً يظهر اسم من قام بالخطوة في الموقع (للعمولة). التوقيع يظهر فقط عند تفعيل «إظهار التوقيع».", "Names print in the approval boxes. Signature prints only when enabled.")}</p>
+      <div class="tw"><table><thead><tr><th>${L("الخانة", "Box")}</th><th>${L("الاسم", "Name")}</th><th>${L("التوقيع", "Signature")}</th><th>${L("إظهار التوقيع", "Show signature")}</th></tr></thead><tbody>
+      ${APV_ROLES().map(([k, t]) => `<tr><td><b>${esc(t)}</b></td><td><input id="apN_${k}" value="${esc(c.roles[k].name)}" placeholder="${L("الاسم", "Name")}"></td>
+        <td><div class="row">${c.roles[k].sig ? `<img src="${c.roles[k].sig}" style="max-height:38px;max-width:120px;background:#fff">` : `<span class="note">${L("لا يوجد", "None")}</span>`}<button class="btn sm ghost" data-up="${k}">📤</button>${c.roles[k].sig ? `<button class="btn sm red" data-rm="${k}">🗑️</button>` : ""}</div></td>
+        <td class="c"><input type="checkbox" id="apS_${k}" ${c.roles[k].show_sig ? "checked" : ""}></td></tr>`).join("")}
+      </tbody></table></div>
+      <h4>${L("إظهار المربعات في كل نموذج", "Boxes shown on each form")}</h4>
+      <div class="tw"><table><thead><tr><th>${L("النموذج", "Form")}</th>${APV_ROLES().map(([, t]) => `<th class="c">${esc(t)}</th>`).join("")}</tr></thead><tbody>
+      ${APV_DOCS().map(([d, t]) => `<tr><td><b>${esc(t)}</b></td>${APV_ROLES().map(([k]) => `<td class="c"><input type="checkbox" id="apD_${d}_${k}" ${c.docs[d][k] !== false ? "checked" : ""}></td>`).join("")}</tr>`).join("")}
+      </tbody></table></div>
+      <div class="row mt"><button class="btn" id="apOk">💾 ${L("حفظ", "Save")}</button><button class="btn ghost" onclick="closeDlg()">${L("إلغاء", "Cancel")}</button></div>`);
+    const grab = () => { APV_ROLES().forEach(([k]) => { c.roles[k].name = $("apN_" + k).value.trim(); c.roles[k].show_sig = $("apS_" + k).checked; }); APV_DOCS().forEach(([d]) => APV_ROLES().forEach(([k]) => c.docs[d][k] = $(`apD_${d}_${k}`).checked)); };
+    $$("[data-up]", B).forEach(b => b.onclick = async () => { grab(); const d = await plImgFile("sig"); if (d) { c.roles[b.dataset.up].sig = d; c.roles[b.dataset.up].show_sig = true; } draw(); });
+    $$("[data-rm]", B).forEach(b => b.onclick = () => { grab(); c.roles[b.dataset.rm].sig = ""; draw(); });
+    $("apOk").onclick = async () => { grab(); await Store.put("settings", { id: "approvals", roles: c.roles, docs: c.docs }); Store.log("edit", "settings", "approvals", L("اعتمادات النماذج", "Approval boxes")); closeDlg(); toast(L("✓ تم الحفظ", "✓ Saved")); if (after) after(); };
+  };
+  draw();
 }
 // تحويل أي صورة/رسم إلى توقيع أزرق بخلفية شفافة ومقصوص على حدوده
 function sigFromCanvas(src) {

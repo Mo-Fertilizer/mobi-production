@@ -87,8 +87,8 @@ const REPORTS = () => [
       rows: productsSorted().filter(p => (!RP.grp || p.grp === RP.grp) && searchMatch(RP.q, p.code, p.name, p.add_code)).map(p => ({ ...p, nf: formulasOf(p.code).length, runs: formulasOf(p.code).map(f => f.run_code || f.cost_code).join(" / ") })) };
   } },
   { id: "fg.lines", sec: "fg", t: L("تفاصيل كل الفورمات", "All formula lines"), d: L("الأصناف والكميات لكل 1000", "Items per 1000"), run() {
-    const rows = []; Store.list("formulas").filter(f => grpOk(f.product)).sort((a, b) => a.product.localeCompare(b.product) || a.fno - b.fno).forEach(f => (f.lines || []).forEach((l, i) => rows.push({ product: f.product, pname: prodName(f.product), fno: f.fno, n: i + 1, item: l.item, desc: l.desc, qty: l.qty, unit: l.unit, typ: typName(l.typ) })));
-    return { cols: [C("product", L("المنتج", "Product")), C("pname", L("الاسم", "Name")), C("fno", L("فورمة", "F")), C("n", "#"), C("item", L("الصنف", "Item")), C("desc", L("اسم الصنف", "Description")), C("qty", L("الكمية / 1000", "Qty / 1000"), { n: 1, d: 3 }), C("unit", L("الوحدة", "Unit")), C("typ", L("النوع", "Type"))], rows };
+    const rows = []; Store.list("formulas").filter(f => grpOk(f.product)).sort((a, b) => GROUPS.indexOf((Store.get("products", a.product) || {}).grp) - GROUPS.indexOf((Store.get("products", b.product) || {}).grp) || a.product.localeCompare(b.product) || a.fno - b.fno).forEach(f => (f.lines || []).forEach((l, i) => rows.push({ product: f.product, pname: prodName(f.product), fno: f.fno, n: i + 1, item: l.item, desc: l.desc, qty: l.qty, unit: l.unit, typ: typName(l.typ) })));
+    return { cols: [C("product", L("المنتج", "Product")), C("pname", L("الاسم", "Name")), C("fno", L("فورمة", "F")), C("n", "#"), C("item", L("الصنف", "Item")), C("desc", L("اسم الصنف", "Description")), C("qty", L("الكمية / 1000", "Qty / 1000"), { n: 1, d: 3 }), C("unit", L("الوحدة", "Unit")), C("typ", L("النوع", "Type"))], rows, group: r => r.product + "|" + r.fno, once: ["product", "pname"] };
   } },
   // ---------- الخامات ----------
   { id: "raw.stock", sec: "raw", t: L("رصيد الخامات ومواد التعبئة", "Raw & packing stock"), d: L("مع حد الطلب والعجز", "With reorder level"), run() {
@@ -142,7 +142,7 @@ function reportCenter(m, secs) {
   $("rpG").onchange = () => { RP.grp = $("rpG").value; draw(); }; $("rpQ").oninput = debounce(() => { RP.q = $("rpQ").value.trim(); draw(); });
   $$("[data-p]", m).forEach(b => b.onclick = () => { const k = b.dataset.p; RP.from = k === "m" ? monthStart() : k === "y" ? yearStart() : ""; RP.to = k === "a" ? "" : today(); reportCenter(m, secs); });
   draw();
-  wireExport(m, "rep", () => ({ title: sel.t, sub: `${RP.from || "…"} → ${RP.to || "…"}${RP.grp ? " • " + RP.grp : ""}`, file: sel.id.replace(".", "_"), cols: res.cols.map(c => ({ ...c, f: null })), rows: res.rows }));
+  wireExport(m, "rep", () => ({ title: sel.t, sub: `${RP.from || "…"} → ${RP.to || "…"}${RP.grp ? " • " + RP.grp : ""}`, file: sel.id.replace(".", "_"), cols: res.cols.map(c => ({ ...c, f: null })), rows: res.rows, group: res.group, once: res.once }));
 }
 VIEW_FN["reports"] = m => reportCenter(m, null);
 VIEW_FN["prod/rep"] = m => reportCenter(m, ["prod", "archive"]);
@@ -200,7 +200,7 @@ function editUser(u0, preset) {
   const sync = () => { $("euPerms").style.display = $("euR").value === "admin" ? "none" : ""; tree.forEach((_, gi) => { const all = $$(`[data-gi="${gi}"]`, b); $$(`[data-g="${gi}"]`, b)[0].checked = all.every(c => c.checked); }); };
   $("euR").onchange = sync; $$("[data-p]", b).forEach(c => c.onchange = sync);
   $$("[data-g]", b).forEach(c => c.onchange = () => { $$(`[data-gi="${c.dataset.g}"]`, b).forEach(x => x.checked = c.checked); });
-  $("euBr").onclick = () => { const keep = ["v.branch", "v.plist", "b.items", "b.request", "b.only", "x.export", "x.whatsapp"]; $$("[data-p]", b).forEach(c => { if (!c.dataset.p.startsWith("br:")) c.checked = keep.includes(c.dataset.p); }); sync(); toast(L("حدد الآن الفرع المسئول عنه من «الفروع المسئول عنها»", "Now tick the user's branch under Branches in charge"), 4000); };
+  $("euBr").onclick = () => { const keep = ["v.branch", "v.plist", "b.items", "b.request", "b.mrep", "b.only", "x.export", "x.whatsapp"]; $$("[data-p]", b).forEach(c => { if (!c.dataset.p.startsWith("br:")) c.checked = keep.includes(c.dataset.p); }); sync(); toast(L("حدد الآن الفرع المسئول عنه من «الفروع المسئول عنها»", "Now tick the user's branch under Branches in charge"), 4000); };
   $("euAll").onclick = () => { $$("[data-p],[data-g]", b).forEach(c => c.checked = true); }; $("euNone").onclick = () => { $$("[data-p],[data-g]", b).forEach(c => c.checked = false); };
   sync();
   if ($("euD")) $("euD").onclick = async () => { if (!await ask(L("حذف المستخدم؟", "Delete user?"))) return; await Store.delUser(u.email); await Store.log("delete", "users", u.email, u.full_name); closeDlg(); route(true); };

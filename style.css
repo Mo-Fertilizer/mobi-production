@@ -527,3 +527,31 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .doc.ivdoc .iv-var tr.alt td { background: #EEF7F1; }
 .doc.ivdoc .iv-t td.nm .u { direction: rtl; text-align: start; font-size: 8.5px; color: #4E6B58; margin-top: 3px; font-family: Tajawal, sans-serif; }
 .doc.ivdoc .iv-t th.nmh { width: 24%; }
+
+/* جداول التصدير (PDF) بنفس شكل Excel: رأس أخضر وتظليل متبادل لكل مجموعة */
+.doc .doc-x th { background: #76933C; color: #fff; border-color: #C4D79B; }
+.doc .doc-x td { border-color: #C4D79B; }
+.doc .doc-x tr.bnd td { background: #EBF1DE; }
+.doc .doc-x tr.g1 td { border-top: 1.5px solid #76933C; }
+/* مربعات الاعتماد (العمولة وقائمة الأسعار) */
+.doc .apv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; font-size: 11.5px; }
+.doc .apv.apv-2 { grid-template-columns: repeat(2, 1fr); } .doc .apv.apv-1 { grid-template-columns: minmax(0, 300px); justify-content: end; }
+.doc .apv-b { border: 1px solid #9DBFA9; border-radius: 6px; padding: 0 0 6px; text-align: start; overflow: hidden; }
+.doc .apv-t { background: #EEF7F1; color: #1E5B3A; font-weight: 800; text-align: center; padding: 4px 6px; border-bottom: 1px solid #9DBFA9; }
+.doc .apv-l, .doc .apv-s { display: flex; align-items: flex-end; gap: 6px; padding: 8px 10px 0; }
+.doc .apv-l span, .doc .apv-s span { color: #56707f; white-space: nowrap; font-size: 10.5px; }
+.doc .apv-l b { flex: 1; border-bottom: 1px dotted #9DBFA9; min-height: 18px; color: #1C5596; }
+.doc .apv-s i { flex: 1; border-bottom: 1px dotted #9DBFA9; height: 50px; display: flex; align-items: center; justify-content: center; }
+.doc .apv-s img { max-height: 48px; max-width: 150px; }
+.doc.pl1 .pl-bot { grid-template-columns: 1fr 170px; } .doc.pl1 .apv { margin-top: 8px; }
+/* التقرير الشهري لمندوبي الفروع */
+.doc.mr1 .mr-hd { display: flex; gap: 26px; margin: 4px 0 10px; font-size: 12.5px; }
+.doc.mr1 .mr-hd span { color: #56707f; margin-inline-end: 6px; } .doc.mr1 .mr-hd b { border-bottom: 1px dotted #9DBFA9; padding: 0 10px; }
+.doc.mr1 .mr-t { font-size: 11px; } .doc.mr1 .mr-t th { background: #76933C; color: #fff; text-align: center; border-color: #C4D79B; vertical-align: middle; }
+.doc.mr1 .mr-t th small { display: block; font-weight: 400; font-size: 9px; opacity: .9; }
+.doc.mr1 .mr-t td { border-color: #C4D79B; text-align: center; direction: ltr; } .doc.mr1 .mr-t td.nm, .doc.mr1 .mr-t td.nt { direction: rtl; text-align: start; } .doc.mr1 .mr-t td.nm { font-weight: 700; }
+.doc.mr1 .mr-t td.nt { font-size: 10px; max-width: 200px; }
+.doc.mr1 .mr-t tr.bnd td { background: #EBF1DE; } .doc.mr1 .mr-t tr.tt td { background: #EBF1DE; font-weight: 800; border-top: 1.5px solid #76933C; }
+.doc.mr1 .mr-nt { margin-top: 8px; font-size: 11.5px; }
+.doc.mr1 .apv { max-width: 640px; margin-inline-start: auto; margin-top: 26px; }
+.ivdoc td.q.cu, .doc .iv td.q.cu { background: #FFF2B8 !important; border-inline: 1.5px solid #C9A227 !important; }

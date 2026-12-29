@@ -204,7 +204,7 @@ VIEW_FN["fg/formulas"] = (m) => {
     mountTable($("flList"), cols, rows, { click: r => editable() ? editFormulas(r.product, r.fno) : showProduct(r.product) });
   };
   $("flQ").oninput = debounce(() => { q = $("flQ").value.trim(); draw(); }); $("flG").onchange = () => { fg = $("flG").value; draw(); }; $("flS").onchange = () => { fs = $("flS").value; draw(); }; draw();
-  wireExport(m, "fl", () => ({ title: L("الفورمات", "Formulas"), file: "Formulas", cols: cols.map(c => ({ ...c, f: null })), rows }));
+  wireExport(m, "fl", () => ({ title: L("الفورمات", "Formulas"), file: "Formulas", cols: cols.map(c => ({ ...c, f: null })), rows, group: r => r.product, once: ["grp", "product", "pname"] }));
 };
 
 /* ============================ الأرصدة والحركات ============================ */
