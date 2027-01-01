@@ -95,7 +95,10 @@ function invItems(store, cfg) {
 }
 async function invCreate(o) {
   const cfg = invCfg(), yr = String(o.fy || o.date || today()).slice(0, 4), br = String(o.branch || invFactoryBr());
-  const n = await Store.next(`inv-${br}-${o.store}-${yr}`), no = `INV-${br}-${o.store}-${yr}-${String(n).padStart(2, "0")}`;
+  // الرقم التالي = أكبر رقم موجود + 1 (بعد حذف قوائم خاطئة يُعاد استخدام أرقامها للقوائم الصحيحة)
+  const pre = `INV-${br}-${o.store}-${yr}-`; let n = Store.list("inv").filter(x => String(x.id).startsWith(pre)).reduce((a, x) => Math.max(a, +String(x.id).slice(pre.length) || 0), 0) + 1;
+  while (Store.get("inv", pre + String(n).padStart(2, "0"))) n++;
+  const no = pre + String(n).padStart(2, "0");
   // الرصيد الدفتري متاح في الموقع لمخازن المصنع (فرع الرياض) فقط
   const book = br === invFactoryBr();
   const lines = invSortLines(invItems(o.store, cfg).map(it => { const b = invBaseUnit(it, cfg), ln = { ...it, ...b, rows: [] }; ln.sys = book ? invSys(ln) : null; return ln; }), o.store);
@@ -117,6 +120,7 @@ const invStLbl = s => ({ draft: [L("قائمة جرد — لم تُستورد ا
 
 /* ---------- الشاشة ---------- */
 let INV_SEL = null, INV_FB = "";
+let INV_CHK = new Set();
 VIEW_FN["reports/inv"] = (m) => {
   const cfg = invCfg(), all = invAll();
   if (INV_SEL === "__var") return invVarView(m);
@@ -128,17 +132,35 @@ VIEW_FN["reports/inv"] = (m) => {
       ${can("x.export") ? `<button class="btn sm ghost" id="ivAX">📗 ${L("تصدير كل القوائم Excel", "Export all Excel")}</button><button class="btn sm ghost" id="ivAP">📕 ${L("تصدير كل القوائم PDF", "Export all PDF")}</button><button class="btn sm" id="ivVar">📊 ${L("قائمة انحرافات الجرد", "Count variance report")}</button>` : ""}</span></h2>
     <p class="note">${L("تُنشأ القوائم لفرع محدد أو لكل فروع المخصبات مرة واحدة: الرياض (المصنع) مخزن 11 و 12، وباقي الفروع مخزن 11 (إنتاج تام) فقط. لكل صنف 3 أسطر لرقم الباتش وتاريخ الصلاحية والكمية في عمود الوحدة بكود المتكامل. صدّر القائمة Excel أو PDF للجنة، ثم استورد ملف Excel بعد تكملته.", "Create lists for one branch or all fertilizer branches at once: Riyadh (factory) stores 11 & 12, other branches store 11 only. Export to Excel/PDF for the committee, then import the filled Excel.")}</p>
     <div class="kpis">${brs.map((b, i) => { const l = all.filter(r => (r.branch || invFactoryBr()) === b.code); return `<div class="kpi k${(i % 5) + 1}" data-fb="${esc(b.code)}" style="cursor:pointer;${INV_FB === b.code ? "outline:2px solid var(--turq,#18a2a2)" : ""}"><div class="l">${esc(b.code)} • ${esc(invBrName(b.code))}</div><div class="v">${l.length} <small>${L("قائمة", "lists")}</small></div><div class="l">${L("مخزن", "Store")} ${esc(b.stores.join(" + "))}</div></div>`; }).join("")}</div>
-    <div class="toolbar mt"><select id="ivFB"><option value="">${L("كل الفروع", "All branches")}</option>${brs.map(b => `<option value="${esc(b.code)}" ${INV_FB === b.code ? "selected" : ""}>${esc(b.code)} • ${esc(invBrName(b.code))}</option>`).join("")}</select></div>
+    <div class="toolbar mt">${canInv() || can("x.export") ? `<label class="chk"><input type="checkbox" id="ivAll"> ${L("تحديد الكل", "Select all")}</label><span class="note" id="ivN"></span>${can("x.export") ? `<button class="btn sm ghost sel" id="ivSX" disabled>📗 ${L("Excel للمحدد", "Excel selected")}</button><button class="btn sm ghost sel" id="ivSP" disabled>📕 ${L("PDF للمحدد", "PDF selected")}</button>` : ""}${canInv() ? `<button class="btn sm red sel" id="ivDelS" disabled>🗑️ ${L("حذف المحدد", "Delete selected")}</button>` : ""}` : ""}<select id="ivFB"><option value="">${L("كل الفروع", "All branches")}</option>${brs.map(b => `<option value="${esc(b.code)}" ${INV_FB === b.code ? "selected" : ""}>${esc(b.code)} • ${esc(invBrName(b.code))}</option>`).join("")}</select></div>
     <div id="ivList"></div></div>`;
-  mountTable($("ivList"), [{ k: "no", t: L("رقم الجرد", "Count no"), f: r => `<b>${esc(r.no)}</b>` }, { k: "branch", t: L("الفرع", "Branch"), f: r => `${esc(r.branch || invFactoryBr())} • ${esc(invBrName(r.branch || invFactoryBr()))}` }, { k: "store", t: L("المخزن", "Store"), c: 1 }, { k: "date", t: L("تاريخ الجرد", "Date"), f: r => esc(r.date || L("— تكتبه اللجنة", "— by committee")) },
+  const vis = all.filter(r => !INV_FB || (r.branch || invFactoryBr()) === INV_FB), delOk = r => canInv() && (r.status === "draft" || isAdmin());
+  const selOn = canInv() || can("x.export");
+  INV_CHK = new Set([...INV_CHK].filter(id => vis.some(r => r.id === id)));
+  mountTable($("ivList"), [...(selOn ? [{ k: "sel", t: "✓", c: 1, f: r => `<input type="checkbox" class="ivChk" data-id="${esc(r.id)}" ${INV_CHK.has(r.id) ? "checked" : ""}>` }] : []), { k: "no", t: L("رقم الجرد", "Count no"), f: r => `<b>${esc(r.no)}</b>` }, { k: "branch", t: L("الفرع", "Branch"), f: r => `${esc(r.branch || invFactoryBr())} • ${esc(invBrName(r.branch || invFactoryBr()))}` }, { k: "store", t: L("المخزن", "Store"), c: 1 }, { k: "date", t: L("تاريخ الجرد", "Date"), f: r => esc(r.date || L("— تكتبه اللجنة", "— by committee")) },
     { k: "kind", t: L("نوع الجرد", "Type"), f: r => esc(L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1))) }, { k: "n", t: L("الأصناف", "Items"), n: 1, d: 0, f: r => r.lines.length },
-    { k: "status", t: L("الحالة", "Status"), f: r => { const s = invStLbl(r.status); return `<span class="tag ${s[1]}">${esc(s[0])}</span>`; } }, { k: "by", t: L("بواسطة", "By"), f: r => esc(r.created_by_name || "") }], all.filter(r => !INV_FB || (r.branch || invFactoryBr()) === INV_FB),
+    { k: "status", t: L("الحالة", "Status"), f: r => { const s = invStLbl(r.status); return `<span class="tag ${s[1]}">${esc(s[0])}</span>`; } }, { k: "by", t: L("بواسطة", "By"), f: r => esc(r.created_by_name || "") }], vis,
     { click: r => { INV_SEL = r.id; route(true); }, empty: L("لا توجد قوائم جرد بعد — اضغط «إنشاء قوائم جرد»", "No count lists yet") });
   $("ivFB").onchange = () => { INV_FB = $("ivFB").value; route(true); };
   $$("[data-fb]", m).forEach(k => k.onclick = () => { INV_FB = INV_FB === k.dataset.fb ? "" : k.dataset.fb; route(true); });
   const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
   on("ivAX", () => invExportAll("xlsx")); on("ivAP", () => invExportAll("pdf")); on("ivVar", () => { INV_SEL = "__var"; route(true); });
+  // تحديد أكثر من قائمة: تصدير/طباعة المحدد فقط أو حذفه مرة واحدة (الحذف للقوائم التي لم تُستورد نتائجها؛ المدير يحذف أي قائمة)
+  if (selOn) {
+    const paint = () => { $("ivN").textContent = INV_CHK.size ? L(`المحدد: ${INV_CHK.size}`, `Selected: ${INV_CHK.size}`) : ""; $$(".sel", m).forEach(b => b.disabled = !INV_CHK.size); $("ivAll").checked = vis.length > 0 && vis.every(r => INV_CHK.has(r.id)); };
+    $$(".ivChk", m).forEach(c => c.onchange = () => { c.checked ? INV_CHK.add(c.dataset.id) : INV_CHK.delete(c.dataset.id); paint(); });
+    $("ivAll").onchange = () => { vis.forEach(r => $("ivAll").checked ? INV_CHK.add(r.id) : INV_CHK.delete(r.id)); $$(".ivChk", m).forEach(c => c.checked = INV_CHK.has(c.dataset.id)); paint(); };
+    on("ivSX", () => invExportAll("xlsx", [...INV_CHK])); on("ivSP", () => invExportAll("pdf", [...INV_CHK]));
+    paint();
+  }
   if (!canInv()) return;
+  $("ivDelS").onclick = async () => {
+    const sel = [...INV_CHK].map(id => Store.get("inv", id)).filter(Boolean), ids = sel.filter(delOk).map(r => r.id), skip = sel.filter(r => !delOk(r)).map(r => r.no), nos = ids.map(id => (Store.get("inv", id) || {}).no).filter(Boolean);
+    if (!ids.length) return toast(L("القوائم المحددة مستورد نتائجها — لا تُحذف إلا من المدير", "Selected lists have results — only an admin can delete them"), 6000);
+    if (!await ask(L(`حذف ${ids.length} قائمة جرد؟\n${nos.join("، ")}${skip.length ? `\n\nلن تُحذف (مستورد نتائجها): ${skip.join("، ")}` : ""}\n\nلا يمكن التراجع عن الحذف.`, `Delete ${ids.length} count lists?`))) return;
+    await Store.delMany("inv", ids); Store.log("delete", "inv", nos.join(", ").slice(0, 200), `${ids.length}`); INV_CHK = new Set();
+    toast(L(`✓ تم حذف ${ids.length} قائمة`, `✓ Deleted ${ids.length} lists`)); route(true);
+  };
   $("ivNew").onclick = () => invNewDlg();
   $("ivCfg").onclick = () => invCfgDlg();
   $("ivImp").onclick = async () => { const f = await pickFile(".xlsx,.xls"); if (f) invImport(f); };
@@ -468,9 +490,9 @@ function invLatest() {
   return out;
 }
 const invFileName = (br, kind) => `${kind}_${br}_${invBrName(br)}`.replace(/\s+/g, "_").replace(/[\\/?*:|"<>]/g, "");
-async function invExportAll(kind) {
+async function invExportAll(kind, pick) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const ls = invLatest(); if (!ls.length) return toast(L("لا توجد قوائم جرد للتصدير", "No lists to export"));
+  const ls = pick ? invAll().filter(r => pick.includes(r.id)) : invLatest(); if (!ls.length) return toast(L("لا توجد قوائم جرد للتصدير", "No lists to export"));
   const by = new Map(); ls.forEach(r => { const b = r.branch || invFactoryBr(); if (!by.has(b)) by.set(b, []); by.get(b).push(r); });
   const X = kind === "xlsx" ? await xlsxStyled() : null; let i = 0;
   for (const [br, rs] of by) {
