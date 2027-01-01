@@ -74,7 +74,7 @@ function invSortLines(lines, store) {
 const invSec = ln => { if (ln.kind === "fg") { const p = Store.get("products", ln.item); return String((p && p.grp) || ln.grp || "").toUpperCase(); } const t = ln.typ || (Store.get("materials", ln.item) || {}).typ; return t === "pack" ? "PACKING" : t === "raw" ? "RAW MATERIAL" : String(t || "").toUpperCase(); };
 // وحدة الجرد الافتراضية للصنف (من ملف الوحدات الافتراضية في المتكامل) — يُعدّ بها الصنف ويُميَّز عمودها في القائمة
 const invCU = (ln, cfg) => { cfg = cfg || invCfg(); const c = cfg.cunit[String(ln.item)]; if (!c) return null; const [code, lbl] = String(c).split("|"); const u = invU(cfg, code); return lbl ? { ...u, name: lbl, en: lbl === "زجاجة" ? "Bottle" : /عبوة/.test(lbl) ? "25 kg bag" : u.en } : u; };
-const invUnitLine = (ln, cfg) => { const cu = invCU(ln, cfg); return `${L("الوحدة", "Unit")}: ${ln.uname || "—"}${ln.ucode ? ` (${ln.ucode})` : ""} • ${invSec(ln) || "—"}${cu ? ` • ${L("وحدة الجرد", "Count unit")}: ${cu.name}${cu.en && DOCMODE !== "ar" ? " " + cu.en : ""} (${cu.code})` : ""}`; };
+const invUnitLine = (ln, cfg) => { const cu = invCU(ln, cfg); return `الوحدة: ${ln.uname || "—"}${ln.ucode ? ` (${ln.ucode})` : ""} • ${invSec(ln) || "—"}${cu ? ` • الجرد بـ: ${cu.name} (${cu.code})` : ""}`; };
 // استيراد الوحدات الافتراضية: ملف فيه كود الصنف ووحدته (اسم الوحدة أو كودها)
 async function invCunitImport() {
   const f = await pickFile(".xlsx,.xls,.csv,.txt"); if (!f) return;
@@ -390,14 +390,27 @@ async function invImport(file, target) {
 }
 
 /* ---------- PDF / طباعة: صفحة A4 لكل مجموعة أصناف مع التوقيعات أسفل كل صفحة ---------- */
-function invPages(r, result) { return withDoc(() => invPages0(r, result)); }
-function invPages0(r, result) {
+function invPages(r, result, split) { return withDoc(() => invPages0(r, result, split)); }
+const invLand = (r, result) => r.units.length + (result ? 3 : 0) > 8;
+// تقسيم PDF بالقياس الفعلي: أكبر عدد أصناف يسع صفحة A4 كاملة بدون تصغير، ثم تُكبّر الأسطر لتملأ الصفحة
+async function invPagesFit(r, result) {
+  const land = invLand(r, result), N = invCalc(r, invCfg()).length, split = []; let cur = [];
+  const fits = async pgs => { const hs = invPages(r, result, pgs); const m = await docMeasure(hs[pgs.length - 1], land); return m.h <= m.pageH; };
+  for (let i = 0; i < N; i++) {
+    const tryP = [...split, [...cur, i]];
+    if (!cur.length || await fits(tryP)) cur.push(i); else { split.push(cur); cur = [i]; }
+  }
+  if (cur.length || !split.length) split.push(cur);
+  return invPages(r, result, split);
+}
+function invPages0(r, result, split) {
   const cfg = invCfg(), calc = invCalc(r, cfg), us = r.units.map(c => invU(cfg, c)), sn = invStoreName(r.store, cfg, r.branch), brT = invBrTitle(r);
   // تقسيم الصفحات حسب عدد الأسطر الذي يسعه A4 (عرضي أو طولي) حتى لا يصغر الجدول
   const land = us.length + (result ? 3 : 0) > 8, budget = land ? 24 : 40, cap = cfg.per_page || 16, pages = [];
   let pgI = [], used = 0, lim = budget - (land ? 11 : 10);
-  calc.forEach(cl => { const rs = Math.max(r.rows || 3, (cl.rows || []).length); if (pgI.length && (used + rs > lim || pgI.length >= cap)) { pages.push(pgI); pgI = []; used = 0; lim = budget; } pgI.push(cl); used += rs; });
-  if (pgI.length || !pages.length) pages.push(pgI);
+  if (split) split.forEach(ix => pages.push(ix.map(i => calc[i])));
+  else { calc.forEach(cl => { const rs = Math.max(r.rows || 3, (cl.rows || []).length); if (pgI.length && (used + rs > lim || pgI.length >= cap)) { pages.push(pgI); pgI = []; used = 0; lim = budget; } pgI.push(cl); used += rs; });
+  if (pgI.length || !pages.length) pages.push(pgI); }
   if (cfg.extra) pages.push(null); // صفحة الأصناف الإضافية
   const kind = L(...(INV_KIND.find(k => k[0] === r.kind) || ["", r.kind, r.kind]).slice(1)), N = pages.length, dtx = r.date || "........ / ........ / ........";
   const sig = `<table class="iv-sig"><tr>${[L("رئيس لجنة الجرد", "Committee chair"), L("عضو اللجنة", "Member"), L("عضو اللجنة", "Member"), L("أمين المستودع", "Store keeper")].map(x => `<th>${esc(x)}</th>`).join("")}</tr><tr>${[r.chair, r.m1, r.m2, r.keeper].map(x => `<td><div class="ln"><small>${L("الاسم", "Name")}:</small> <b>${esc(x || "")}</b></div><div class="ln sg"><small>${L("التوقيع", "Signature")}:</small></div></td>`).join("")}</tr></table>`;
@@ -424,20 +437,20 @@ function invPages0(r, result) {
     return withDoc(() => docHtml(result ? L("محضر جرد المخزون الفعلي — النتيجة", "Physical stock count — result") : L("محضر جرد المخزون الفعلي", "Physical stock count minutes"),
       `<div class="iv">${intro}<div class="iv-band"><b>${esc(brT)} • ${L("المستودع", "Store")} (${esc(r.store)}) — ${esc(sn)}</b> <span>${pg ? "" : L("أصناف موجودة فعلياً وغير مدرجة بالكشف", "Items found but not listed")}</span></div>
       <div class="iv-meta">${L("عدد الأصناف", "Items")}: <b>${r.lines.length}</b> | ${L("أمين المستودع", "Keeper")}: ${esc(r.keeper || "........................")}</div>
-      <table class="iv-t">${head}<tbody>${body}</tbody></table>${sig}</div>`, { no: r.no, sub: `\u2067${L("تاريخ الجرد", "Date")}: ${dtx}\u2069 • \u2067صفحة ${pi + 1} من ${N}\u2069 \u2066Page ${pi + 1} of ${N}\u2069` }).replace('<div class="doc"', `<div class="doc ivdoc${us.length + (result ? 3 : 0) > 8 ? " wide" : ""}" data-fit="1"`));
+      <table class="iv-t">${head}<tbody>${body}</tbody></table>${sig}</div>`, { no: r.no, sub: `\u2067${L("تاريخ الجرد", "Date")}: ${dtx}\u2069 • \u2067صفحة ${pi + 1} من ${N}\u2069 \u2066Page ${pi + 1} of ${N}\u2069` }).replace('<div class="doc"', `<div class="doc ivdoc${us.length + (result ? 3 : 0) > 8 ? " wide" : ""}" data-fit="1" data-stretch=".iv-t tbody tr" data-stretch-max="14"`));
   });
 }
 async function invPdf(r, result) { return invPdfMany([[r, result]], `${result ? "Count_Minutes" : "Count_Sheet"}_${r.no}`); }
 async function invPdfMany(list, fname, quiet) {
   if (!can("x.export")) return toast(L("لا تملك صلاحية التصدير", "No export permission"));
-  const jobs = list.flatMap(([r, res]) => { const land = r.units.length + (res ? 3 : 0) > 8; return invPages(r, res).map(h => [h, land]); });
+  const jobs = []; for (const [r, res] of list) { const land = invLand(r, res); (await invPagesFit(r, res)).forEach(h => jobs.push([h, land])); }
   if (!quiet) toast(L(`جارِ تجهيز PDF (${jobs.length} صفحة)…`, `Preparing PDF (${jobs.length} pages)…`), 8000);
   try {
     const blank = document.createElement("canvas"); blank.width = 10; blank.height = 10;
     const pdf = await html2pdf().set({ margin: 0, jsPDF: { unit: "mm", format: "a4", orientation: "portrait", compress: true } }).from(blank, "canvas").toPdf().get("pdf");
     pdf.deletePage(1);
     for (const [html, land] of jobs) {
-      const PW = land ? 297 : 210, PH = land ? 210 : 297, M = 8, cv = await docCanvas(html, land);
+      const PW = land ? 297 : 210, PH = land ? 210 : 297, M = PDF_M, cv = await docCanvas(html, land);
       const w = PW - 2 * M, h = Math.min(PH - 2 * M, w * cv.height / cv.width), ww = h * cv.width / cv.height;
       pdf.addPage("a4", land ? "landscape" : "portrait");
       pdf.addImage(cv.toDataURL("image/jpeg", 0.8), "JPEG", M + (w - ww) / 2, M, ww, h);

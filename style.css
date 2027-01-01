@@ -500,10 +500,10 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .doc.ivdoc .iv-band { background: linear-gradient(90deg, #1E5B3A, #2E7D4F); color: #fff; font-size: 14px; border-radius: 8px; padding: 7px 12px; display: flex; justify-content: space-between; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .doc.ivdoc .iv-band span { font-size: 12px; color: #ffe08a; }
 .doc.ivdoc .iv-meta { font-size: 11px; margin: 5px 2px 6px; color: #1E5B3A; }
-.doc.ivdoc .iv-t { font-size: 10px; border: 1px solid #7FA88E; }
+.doc.ivdoc .iv-t { font-size: 10.5px; border: 1px solid #7FA88E; }
 .doc.ivdoc .iv-t th { background: #2E7D4F; color: #fff; border: 1px solid #ffffff55; padding: 3px 3px; text-align: center; font-weight: 800; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .doc.ivdoc .iv-t th.uc { font-size: 9px; color: #DCEFE2; font-weight: 400; padding: 1px; } .doc.ivdoc .iv-t th.nmh { width: 21%; } .doc.ivdoc .iv-t th.bth { width: 9%; }
-.doc.ivdoc .iv-t td { border-inline: 1px solid #9DBFA9; border-bottom: 1px dotted #c9ddd0; padding: 0 3px; height: 21px; }
+.doc.ivdoc .iv-t td { border-inline: 1px solid #9DBFA9; border-bottom: 1px dotted #c9ddd0; padding: 0 3px; height: 24px; }
 .doc.ivdoc .iv-t tr.alt td { background: #EEF7F1; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .doc.ivdoc .iv-t tr.end td, .doc.ivdoc .iv-t td[rowspan] { border-bottom: 1.4px solid #2E7D4F; }
 .doc.ivdoc .iv-t td.c { text-align: center; } .doc.ivdoc .iv-t td.cd { direction: ltr; text-align: center; font-family: Consolas, monospace; font-size: 9.5px; }
@@ -555,3 +555,10 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .doc.mr1 .mr-nt { margin-top: 8px; font-size: 11.5px; }
 .doc.mr1 .apv { max-width: 640px; margin-inline-start: auto; margin-top: 26px; }
 .ivdoc td.q.cu, .doc .iv td.q.cu { background: #FFF2B8 !important; border-inline: 1.5px solid #C9A227 !important; }
+/* التحديث 23: صفحة A4 كاملة — تقليل المساحات الثابتة في كل صفحة جرد */
+.doc.ivdoc .iv-sig { margin-top: 6px; } .doc.ivdoc .iv-sig td { height: 50px; padding: 3px 8px; } .doc.ivdoc .iv-sig td .ln { min-height: 18px; padding: 2px 0 1px; } .doc.ivdoc .iv-sig td .ln.sg { min-height: 22px; } .doc.ivdoc .iv-sig th { padding: 2px 4px; }
+.doc.ivdoc .iv-band { padding: 5px 12px; font-size: 13px; } .doc.ivdoc .iv-meta { margin: 3px 2px 4px; }
+.doc.ivdoc .iv-t td.nm .u { font-size: 8.5px; margin-top: 2px; }
+/* ملفات PDF: هامش الصفحة 0.5 سم فقط، بدون حشوة داخلية إضافية */
+.pfw .doc { padding: 2px 4px; }
+.doc.ivdoc .foot-gap { flex: 0 0 6px; } .doc.ivdoc .dh { padding-bottom: 6px; margin-bottom: 6px; } .doc.ivdoc .dh img { width: 48px; height: 48px; }

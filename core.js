@@ -594,14 +594,25 @@ function docCss() {
   return s;
 }
 async function logoData() { if (!logoData.c) { try { logoData.c = await blobToData(await (await fetch("logo.png")).blob()); } catch (e) { logoData.c = "logo.png"; } } return logoData.c; }
+// مقاس الصفحة: A4 بهوامش 0.5 سم (المساحة المطبوعة 200 × 287 مم)، والعرض بالبكسل أصغر قليلاً ليكبر الخط عند الطباعة
+const PDF_M = 5, DOC_W = l => l ? 1040 : 720, pageHpx = (W, l) => Math.floor(W * (l ? 200 / 287 : 287 / 200)) - 6;
+// قياس ارتفاع مستند قبل تحويله (لتقسيم الصفحات بحيث تملأ الصفحة بدون تصغير)
+async function docMeasure(html, landscape) {
+  const W = DOC_W(landscape), host = document.createElement("div"); host.className = "pfw"; host.style.cssText = `position:absolute;left:0;top:0;width:${W}px;z-index:-9;visibility:hidden;`;
+  host.innerHTML = html; document.body.appendChild(host); const el = host.firstElementChild; el.style.width = W + "px"; el.style.boxSizing = "border-box";
+  if (!docMeasure.f) { await document.fonts.ready; docMeasure.f = 1; }
+  const h = el.getBoundingClientRect().height; host.remove(); return { h, pageH: pageHpx(W, landscape) };
+}
 async function docCanvas(html, landscape) {
-  const W = landscape ? 1100 : 760; let sc = 4; // دقة عالية للطباعة (~400 نقطة/بوصة)
+  const W = DOC_W(landscape); let sc = 4; // دقة عالية للطباعة (~400 نقطة/بوصة)
   html = html.split('src="logo.png"').join(`src="${await logoData()}"`);
   const host = document.createElement("div"); host.className = "pfw"; host.style.cssText = `position:absolute;left:0;top:0;width:${W}px;z-index:-9;visibility:hidden;`;
   host.innerHTML = html; document.body.appendChild(host);
   const el = host.firstElementChild; el.style.width = W + "px"; el.style.boxSizing = "border-box";
   await document.fonts.ready;
-  const pageH = Math.floor(W * (landscape ? 192 / 281 : 279 / 194)) - 10;
+  const pageH = pageHpx(W, landscape);
+  // data-stretch: تكبير ارتفاع أسطر الجدول ليملأ الصفحة (مساحة أكبر للكتابة)
+  if (el.dataset.stretch) { const h0 = el.getBoundingClientRect().height, trs = [...el.querySelectorAll(el.dataset.stretch)]; if (h0 < pageH && trs.length) { const add = Math.min((pageH - h0 - 4) / trs.length, +(el.dataset.stretchMax || 14)); trs.forEach(tr => tr.style.height = (tr.getBoundingClientRect().height + add) + "px"); } }
   if (el.getBoundingClientRect().height < pageH) el.style.minHeight = pageH + "px";
   const fit = el.dataset.fit === "1"; // مستند يجب أن يكون في صفحة واحدة (مثل قائمة الأسعار)
   const H = Math.ceil(el.getBoundingClientRect().height) + 8;
@@ -619,8 +630,8 @@ async function docCanvas(html, landscape) {
   return cv;
 }
 async function pdfBlob(html, landscape) {
-  const opt = { margin: [8, 8, 10, 8], image: { type: "jpeg", quality: 0.98 }, jsPDF: { unit: "mm", format: "a4", orientation: landscape ? "landscape" : "portrait", compress: true } };
-  try { const cv = await docCanvas(html, landscape); const one = cv.height / cv.width <= (landscape ? 192 / 281 : 279 / 194) + 0.01; return await html2pdf().set({ ...opt, image: one ? { type: "png" } : opt.image }).from(cv, "canvas").outputPdf("blob"); }
+  const opt = { margin: [PDF_M, PDF_M, PDF_M, PDF_M], image: { type: "jpeg", quality: 0.98 }, jsPDF: { unit: "mm", format: "a4", orientation: landscape ? "landscape" : "portrait", compress: true } };
+  try { const cv = await docCanvas(html, landscape); const one = cv.height / cv.width <= (landscape ? 200 / 287 : 287 / 200) + 0.01; return await html2pdf().set({ ...opt, image: one ? { type: "png" } : opt.image }).from(cv, "canvas").outputPdf("blob"); }
   catch (e) { console.warn("FO render failed, fallback", e); }
   const host = document.createElement("div"); host.style.cssText = "position:fixed;left:-12000px;top:0;background:#fff;";
   host.innerHTML = html; document.body.appendChild(host);
